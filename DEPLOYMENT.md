@@ -1,4 +1,4 @@
-# Ologunebi Signature Kitchen - Production Deployment Guide
+﻿# Ologunebi Signature Kitchen - Production Deployment Guide
 
 ## Prerequisites (Production Server - Linux)
 
@@ -99,9 +99,7 @@ crontab -l
 Update `/var/www/ologunebi_signature_kitchen/.env` with production values:
 
 ```env
-DJANGO_SECRET_KEY=<generate-with-django-secret-key>
-DJANGO_DEBUG=False
-DJANGO_ALLOWED_HOSTS=yourdomain.com,www.yourdomain.com
+SECRET_KEY=<generate-with-django-secret-key>
 DB_PASSWORD=<your-secure-db-password>
 EMAIL_HOST=smtp.yourprovider.com
 EMAIL_HOST_USER=<your-email>
@@ -138,7 +136,7 @@ sudo systemctl status nginx
 
 ## Security Checklist
 
-- [ ] `DJANGO_SECRET_KEY` is strong and unique
+- [ ] `SECRET_KEY` is strong and unique
 - [ ] `DEBUG=False` in production
 - [ ] `ALLOWED_HOSTS` contains only your domains
 - [ ] Database password is set and not empty
@@ -149,3 +147,4 @@ sudo systemctl status nginx
 - [ ] Firewall allows only ports 80, 443, 22 (SSH)
 - [ ] Database backups are scheduled and tested
 - [ ] `collectstatic` has been run
+
