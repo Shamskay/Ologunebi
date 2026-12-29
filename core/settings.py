@@ -33,13 +33,13 @@ DEBUG = True
 ALLOWED_HOSTS = [
     "127.0.0.1",
     "localhost",
-    "ologunebi.vercel.app"
+    ".vercel.app"
 ]
 
 CSRF_TRUSTED_ORIGINS = [
     "http://127.0.0.1:8000",
     "http://localhost:8000",
-    # "https://ologunebi.vercel.app",
+    "https://ologunebi.vercel.app",
 ]
 
 
