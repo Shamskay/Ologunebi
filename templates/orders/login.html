@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Login - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container" style="max-width: 500px;">
+    <h1 style="color:#8B0000;margin-bottom:1.5rem;">Login</h1>
+
+    <div style="background:#fff;padding:1.5rem;border-radius:8px;box-shadow:0 2px 4px rgba(0,0,0,0.1);">
+        <form method="post">
+            {% csrf_token %}
+            {% if form.errors %}
+            <div style="background:#f8d7da;color:#721c24;padding:0.75rem;border-radius:6px;margin-bottom:1rem;">
+                <strong>Please correct the errors below:</strong>
+                <ul style="margin:0.5rem 0 0 0;padding-left:1.2rem;">
+                    {% for field, errors in form.errors.items %}
+                    {% for error in errors %}
+                    <li>{{ error }}</li>
+                    {% endfor %}
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
+
+            <div style="margin-bottom:1rem;">
+                <label style="display:block;margin-bottom:0.3rem;font-weight:600;">Username</label>
+                {{ form.username }}
+            </div>
+
+            <div style="margin-bottom:1.5rem;">
+                <label style="display:block;margin-bottom:0.3rem;font-weight:600;">Password</label>
+                {{ form.password }}
+            </div>
+
+            <button type="submit" class="btn btn-primary" style="padding:0.8rem 2rem;font-size:1rem;">Login</button>
+        </form>
+    </div>
+
+    <p style="margin-top:1rem;text-align:center;">Don't have an account? <a href="{% url 'orders:register' %}">Register</a></p>
+</div>
+{% endblock %}

@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Menu - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="section-header">
+        <h2>Explore Our Dishes</h2>
+        <p>Browse our menu and add your favorites to the cart.</p>
+    </div>
+
+    <div class="category-filters">
+        <a href="{% url 'orders:menu_list' %}" class="category-chip {% if not current_category %}active{% endif %}">All</a>
+        {% for cat in categories %}
+        <a href="{% url 'orders:menu_list' %}?category={{ cat.slug }}{% if search_query %}&search={{ search_query }}{% endif %}" class="category-chip {% if current_category and current_category.slug == cat.slug %}active{% endif %}">
+            {{ cat.name }}
+        </a>
+        {% endfor %}
+    </div>
+
+    <div style="margin-bottom:2rem;display:flex;justify-content:center;gap:0.5rem;">
+        <form method="get" action="{% url 'orders:menu_list' %}" style="display:flex;gap:0.5rem;max-width:500px;width:100%;">
+            {% if current_category %}<input type="hidden" name="category" value="{{ current_category.slug }}">{% endif %}
+            <input type="text" name="search" value="{{ search_query }}" placeholder="Search dishes..." class="form-control" style="flex:1;padding:0.85rem 1rem;border:1px solid var(--border);border-radius:var(--radius);font-size:1rem;font-family:inherit;">
+            <button type="submit" class="btn btn-primary" style="padding:0.85rem 1.5rem;font-size:1rem;">Search</button>
+        </form>
+    </div>
+
+    {% if items %}
+    <div class="grid">
+        {% for item in items %}
+        <div class="card">
+            <div class="card-image">
+                {% if item.image %}
+                <img src="{{ item.image.url }}" alt="{{ item.name }}">
+                {% else %}
+                <div class="card-image-no-img">No image</div>
+                {% endif %}
+                {% if item.is_available == False %}
+                <span class="card-badge">Unavailable</span>
+                {% elif item.track_inventory %}
+                {% if item.stock_quantity <= 5 %}
+                <span class="card-badge" style="background:var(--warning-bg);color:var(--warning);border-color:#ffeeba;">Only {{ item.stock_quantity }} left</span>
+                {% else %}
+                <span class="card-badge">In Stock ({{ item.stock_quantity }})</span>
+                {% endif %}
+                {% else %}
+                <span class="card-badge">Available</span>
+                {% endif %}
+            </div>
+            <div class="card-content">
+                <div class="card-title">{{ item.name }}</div>
+                <div class="card-price">₦{{ item.price|intcomma }}</div>
+                {% if item.description %}
+                <div class="card-desc">{{ item.description }}</div>
+                {% else %}
+                <div class="card-desc">A delicious signature dish from our kitchen.</div>
+                {% endif %}
+                <div class="card-add">
+                    {% if not request.user.is_staff %}
+                    <form method="post" action="{% url 'orders:cart_add' %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="item_id" value="{{ item.id }}">
+                        <input type="number" name="quantity" value="1" min="1" max="{% if item.track_inventory %}{{ item.stock_quantity }}{% else %}10{% endif %}" placeholder="1">
+                        <button type="submit" class="btn btn-primary btn-sm">Add to Cart</button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="pagination">
+        {% if items.has_previous %}
+        <a href="?page={{ items.previous_page_number }}{% if current_category %}&category={{ current_category.slug }}{% endif %}{% if search_query %}&search={{ search_query }}{% endif %}">Previous</a>
+        {% endif %}
+        <span style="padding:0.4rem 0.8rem;">Page {{ items.number }} of {{ items.paginator.num_pages }}</span>
+        {% if items.has_next %}
+        <a href="?page={{ items.next_page_number }}{% if current_category %}&category={{ current_category.slug }}{% endif %}{% if search_query %}&search={{ search_query }}{% endif %}">Next</a>
+        {% endif %}
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p>No items available in this category.</p>
+        <a href="{% url 'orders:menu_list' %}" class="btn btn-primary">View All Menu</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

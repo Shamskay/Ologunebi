@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}{{ item.name }} - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container" style="max-width: 900px;">
+    <div class="detail-layout">
+        <div class="card">
+            <div class="card-image" style="height: auto; border-radius: var(--radius-lg);">
+                {% if item.image %}
+                <img src="{{ item.image.url }}" alt="{{ item.name }}" style="width:100%;height:auto;border-radius:var(--radius-lg);">
+                {% else %}
+                <div style="width:100%;height:400px;background:#f7f3ec;display:flex;align-items:center;justify-content:center;color:#999;border-radius:var(--radius-lg);">No image</div>
+                {% endif %}
+                {% if item.is_available == False %}
+                <span class="card-badge" style="position:absolute;top:1rem;right:1rem;">Unavailable</span>
+                {% elif item.track_inventory %}
+                {% if not item.is_in_stock %}
+                <span class="card-badge" style="position:absolute;top:1rem;right:1rem;background:var(--danger-bg);color:var(--danger);border-color:#f5c6cb;">Out of Stock</span>
+                {% elif item.stock_quantity <= 5 %}
+                <span class="card-badge" style="position:absolute;top:1rem;right:1rem;background:var(--warning-bg);color:var(--warning);border-color:#ffeeba;">Only {{ item.stock_quantity }} left</span>
+                {% else %}
+                <span class="card-badge" style="position:absolute;top:1rem;right:1rem;">In Stock</span>
+                {% endif %}
+                {% else %}
+                <span class="card-badge" style="position:absolute;top:1rem;right:1rem;">Available</span>
+                {% endif %}
+            </div>
+        </div>
+        <div>
+            <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:0.5rem;">
+                <div class="card-price">₦{{ item.price|intcomma }}</div>
+                {% if item.track_inventory %}
+                <span style="font-size:0.9rem;color:var(--muted);">{% if not item.is_in_stock %}Out of Stock{% else %}{{ item.stock_quantity }} in stock{% endif %}</span>
+                {% endif %}
+                {% if avg_rating %}
+                <div style="display:flex;align-items:center;gap:0.25rem;">
+                    {% for i in "12345" %}
+                    <span style="color:{% if forloop.counter <= avg_rating|floatformat:0 %}var(--accent){% else %}#ddd{% endif %};">★</span>
+                    {% endfor %}
+                    <span style="font-size:0.9rem;color:var(--muted);margin-left:0.3rem;">({{ reviews|length }} review{{ reviews|length|pluralize }})</span>
+                </div>
+                {% endif %}
+            </div>
+            {% if item.description %}
+            <div style="margin-bottom:1.5rem;line-height:1.7;color:var(--muted);">{{ item.description }}</div>
+            {% endif %}
+            {% if not request.user.is_staff and item.is_available and item.is_in_stock %}
+            <form method="post" action="{% url 'orders:cart_add' %}">
+                {% csrf_token %}
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <label for="qty-detail" style="font-size:1rem;color:var(--charcoal);display:block;margin-bottom:0.5rem;font-weight:700;">Quantity:</label>
+                <input type="number" name="quantity" value="1" min="1" max="{% if item.track_inventory %}{{ item.stock_quantity }}{% else %}10{% endif %}" id="qty-detail" style="padding:0.8rem;width:100px;border:1px solid var(--border);border-radius:var(--radius);font-size:1rem;margin-bottom:1rem;font-family:inherit;">
+                <button type="submit" class="btn btn-primary" style="padding:0.9rem 1.8rem;font-size:1rem;">Add to Cart</button>
+            </form>
+            {% elif not request.user.is_staff %}
+            <p style="color:var(--danger);font-weight:700;margin-bottom:1rem;">Sorry, this item is currently {% if not item.is_available %}unavailable{% else %}out of stock{% endif %}.</p>
+            {% endif %}
+            <p style="margin-top:1.5rem;color:var(--muted);font-size:0.9rem;">Category: <a href="{% url 'orders:menu_list' %}?category={{ item.category.slug }}" style="color:var(--primary);text-decoration:none;font-weight:600;">{{ item.category.name }}</a></p>
+        </div>
+    </div>
+
+    <div class="form-section" style="margin-top:2rem;">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Customer Reviews</h3>
+
+        {% if user.is_authenticated %}
+        <div style="margin-bottom:1.5rem;">
+            <form method="post" action="{% url 'orders:add_review' item.slug %}">
+                {% csrf_token %}
+                {% if user_review %}
+                <input type="hidden" name="rating" value="{{ user_review.rating }}">
+                <input type="hidden" name="comment" value="{{ user_review.comment }}">
+                <p style="color:var(--muted);font-size:0.9rem;margin-bottom:0.5rem;">You already rated this {{ user_review.rating }}/5. Click below to update your review.</p>
+                {% else %}
+                <div style="margin-bottom:0.75rem;">
+                    <label style="font-weight:700;color:var(--charcoal);margin-right:0.5rem;">Your Rating:</label>
+                    <div style="display:inline-flex;gap:0.25rem;">
+                        {% for i in "12345" %}
+                        <button type="button" class="rating-star" data-value="{{ forloop.counter }}" style="background:none;border:none;color:#ddd;font-size:1.5rem;cursor:pointer;padding:0;">★</button>
+                        {% endfor %}
+                    </div>
+                    <input type="hidden" name="rating" id="review-rating" value="">
+                    <p style="font-size:0.8rem;color:var(--muted);margin-top:0.25rem;">Click a star to rate</p>
+                </div>
+                {% endif %}
+                <div class="form-group" style="margin-top:0.75rem;">
+                    <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Review Comment</label>
+                    <textarea name="comment" rows="3" class="form-control" placeholder="Share your thoughts about this dish...">{% if user_review %}{{ user_review.comment }}{% endif %}</textarea>
+                </div>
+                <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;">{% if user_review %}Update Review{% else %}Submit Review{% endif %}</button>
+            </form>
+        </div>
+        {% else %}
+        <p style="color:var(--muted);font-size:0.9rem;">Please <a href="{% url 'orders:login' %}" style="color:var(--primary);font-weight:600;">log in</a> to leave a review.</p>
+        {% endif %}
+
+        {% if reviews %}
+        <div style="margin-top:1.5rem;">
+            {% for review in reviews %}
+            <div style="background:var(--white);padding:1rem;border-radius:var(--radius);box-shadow:var(--shadow);border:1px solid var(--border);margin-bottom:0.75rem;">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.5rem;">
+                    <div>
+                        <strong style="color:var(--charcoal);">{{ review.user.username }}</strong>
+                        <span style="color:var(--accent);margin-left:0.5rem;font-size:1.1rem;">
+                            {% for i in "12345" %}
+                            <span style="color:{% if forloop.counter <= review.rating %}var(--accent){% else %}#ddd{% endif %};">★</span>
+                            {% endfor %}
+                        </span>
+                    </div>
+                    <span style="font-size:0.8rem;color:var(--muted);">{{ review.created_at|date:"M d, Y" }}</span>
+                </div>
+                {% if review.comment %}
+                <p style="color:var(--charcoal);margin:0;line-height:1.5;">{{ review.comment }}</p>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p style="color:var(--muted);font-size:0.9rem;text-align:center;">No reviews yet. Be the first to share your experience!</p>
+        {% endif %}
+    </div>
+
+    <div style="margin-top:2rem;text-align:center;">
+        <a href="{% url 'orders:menu_list' %}" class="btn btn-secondary" style="padding:0.8rem 1.8rem;">Back to Menu</a>
+        <a href="{% url 'orders:cart_view' %}" class="btn btn-outline" style="padding:0.8rem 1.8rem;margin-left:0.5rem;">View Cart</a>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            var stars = document.querySelectorAll('.rating-star');
+            var ratingInput = document.getElementById('review-rating');
+            if (!stars.length || !ratingInput) return;
+            stars.forEach(function(star) {
+                star.addEventListener('click', function() {
+                    var value = this.getAttribute('data-value');
+                    ratingInput.value = value;
+                    stars.forEach(function(s) {
+                        s.style.color = s.getAttribute('data-value') <= value ? 'var(--accent)' : '#ddd';
+                    });
+                });
+            });
+        });
+    </script>
+{% endblock %}

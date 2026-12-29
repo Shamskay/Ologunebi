@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}My Addresses - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container" style="max-width: 700px;">
+    <div class="section-header">
+        <h2>My Addresses</h2>
+        <p>Manage your saved delivery addresses.</p>
+    </div>
+
+    <a href="{% url 'orders:order_history' %}" class="btn btn-secondary" style="margin-bottom:1.5rem;display:inline-block;">Back to Order History</a>
+
+    <div class="form-section">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Add New Address</h3>
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="add">
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Address Line</label>
+                <input type="text" name="address_line" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">City</label>
+                <input type="text" name="city" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">State</label>
+                <input type="text" name="state" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Zip Code</label>
+                <input type="text" name="zip_code" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--charcoal);">
+                    <input type="checkbox" name="is_default"> Set as default address
+                </label>
+            </div>
+            <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;">Save Address</button>
+        </form>
+    </div>
+
+    <h3 style="color:var(--primary);margin:2rem 0 1rem 0;font-family:'Playfair Display',Georgia,serif;">Saved Addresses</h3>
+    {% if addresses %}
+    {% for addr in addresses %}
+    <div style="background:var(--white);padding:1.25rem;border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:1rem;display:flex;justify-content:space-between;align-items:flex-start;border:1px solid var(--border);">
+        <div>
+            <p style="margin:0 0 0.25rem 0; font-weight:700;color:var(--charcoal);">{{ addr.address_line }}</p>
+            <p style="margin:0 0 0.25rem 0; color:var(--muted);">{{ addr.city }}, {{ addr.state }} {{ addr.zip_code }}</p>
+            {% if addr.is_default %}
+            <span class="status-badge status-payment_received" style="background:var(--success-bg);color:var(--success);border-color:#c3e6cb;">Default</span>
+            {% endif %}
+        </div>
+        <div style="display:flex;gap:0.5rem;">
+            <form method="post" style="display:inline;">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="set_default">
+                <input type="hidden" name="address_id" value="{{ addr.id }}">
+                {% if not addr.is_default %}
+                <button type="submit" class="btn btn-outline btn-sm" style="padding:0.4rem 0.9rem;font-size:0.85rem;">Set Default</button>
+                {% endif %}
+            </form>
+            <form method="post" style="display:inline;" onsubmit="return confirm('Delete this address?');">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="delete">
+                <input type="hidden" name="address_id" value="{{ addr.id }}">
+                <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger);padding:0.4rem 0.9rem;font-size:0.85rem;">Delete</button>
+            </form>
+        </div>
+    </div>
+    {% endfor %}
+    {% else %}
+    <div class="empty-state" style="padding:2rem 1rem;">
+        <p>No saved addresses yet. Add one above.</p>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

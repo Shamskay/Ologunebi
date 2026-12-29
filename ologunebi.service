@@ -1,0 +1,18 @@
+[Unit]
+Description=Ologunebi Signature Kitchen Gunicorn daemon
+After=network.target
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/ologunebi_signature_kitchen
+EnvironmentFile=/var/www/ologunebi_signature_kitchen/.env
+ExecStart=/var/www/ologunebi_signature_kitchen/venv/bin/gunicorn --config gunicorn_config.py core.wsgi:application
+ExecReload=/bin/kill -s HUP $MAINPID
+ExecStop=/bin/kill -s TERM $MAINPID
+PrivateTmp=true
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

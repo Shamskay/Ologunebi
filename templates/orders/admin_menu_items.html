@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Menu Items - Admin - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="section-header">
+        <h2>Menu Item Management</h2>
+        <p>Manage your menu offerings.</p>
+    </div>
+
+    <div style="margin-bottom:1.5rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;">
+        <a href="{% url 'orders:admin_dashboard' %}" class="btn btn-secondary">Back to Dashboard</a>
+        <a href="{% url 'orders:admin_menu_item_add' %}" class="btn btn-primary">Add Menu Item</a>
+    </div>
+
+    {% if items %}
+    <div class="form-section">
+    <div class="table-responsive">
+    <table style="width:100%;border-collapse:collapse;">
+        <thead>
+            <tr style="border-bottom:2px solid var(--primary);">
+                <th style="text-align:left;padding:1rem;">Name</th>
+                <th style="text-align:left;padding:1rem;">Category</th>
+                <th style="text-align:right;padding:1rem;">Price</th>
+                <th style="text-align:center;padding:1rem;">Stock</th>
+                <th style="text-align:center;padding:1rem;">Status</th>
+                <th style="text-align:center;padding:1rem;">Image</th>
+                <th style="text-align:center;padding:1rem;">Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in items %}
+            <tr style="border-bottom:1px solid var(--border);">
+                <td style="padding:1rem; font-weight:600;">{{ item.name }}</td>
+                <td style="padding:1rem;">{{ item.category.name }}</td>
+                <td style="text-align:right;padding:1rem; font-weight:bold;color:var(--primary);">₦{{ item.price|intcomma }}</td>
+                <td style="text-align:center;padding:1rem;">
+                    {% if item.track_inventory %}
+                    <span style="font-weight:700;color:{% if item.stock_quantity <= 0 %}var(--danger){% elif item.stock_quantity <= 5 %}var(--warning){% else %}var(--success){% endif %};">
+                        {% if item.stock_quantity <= 0 %}Out of Stock{% else %}{{ item.stock_quantity }}{% endif %}
+                    </span>
+                    {% else %}
+                    <span style="color:var(--muted);">Not tracked</span>
+                    {% endif %}
+                </td>
+                <td style="text-align:center;padding:1rem;">
+                    <span class="status-badge" style="{% if item.is_available %}background:var(--success-bg);color:var(--success);border-color:#c3e6cb;{% else %}background:var(--danger-bg);color:var(--danger);border-color:#f5c6cb;{% endif %}">
+                        {% if item.is_available %}Available{% else %}Unavailable{% endif %}
+                    </span>
+                </td>
+                <td style="text-align:center;padding:1rem;">
+                    {% if item.image %}
+                    <img src="{{ item.image.url }}" alt="{{ item.name }}" style="width:50px;height:50px;object-fit:cover;border-radius:var(--radius);">
+                    {% else %}
+                    <span style="font-size:0.85rem;color:var(--muted);">None</span>
+                    {% endif %}
+                </td>
+                <td style="text-align:center;padding:1rem;">
+                    <a href="{% url 'orders:admin_menu_item_edit' item.pk %}" class="btn btn-outline btn-sm" style="padding:0.35rem 0.8rem;font-size:0.85rem;margin-right:0.25rem;">Edit</a>
+                    <form method="post" action="{% url 'orders:admin_menu_item_delete' item.pk %}" style="display:inline;" onsubmit="return confirm('Delete this menu item?');">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger);padding:0.35rem 0.8rem;font-size:0.85rem;">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    </div>
+
+    <div class="pagination" style="display:flex;justify-content:center;gap:0.5rem;margin-top:1.5rem;">
+        {% if items.has_previous %}
+        <a href="?page={{ items.previous_page_number }}" class="btn btn-outline" style="padding:0.4rem 0.9rem;">Previous</a>
+        {% endif %}
+        <span style="padding:0.4rem 0.9rem;">Page {{ items.number }} of {{ items.paginator.num_pages }}</span>
+        {% if items.has_next %}
+        <a href="?page={{ items.next_page_number }}" class="btn btn-outline" style="padding:0.4rem 0.9rem;">Next</a>
+        {% endif %}
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p>No menu items yet. Add one to get started.</p>
+        <a href="{% url 'orders:admin_menu_item_add' %}" class="btn btn-primary">Add Menu Item</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

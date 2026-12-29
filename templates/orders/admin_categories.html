@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Categories - Admin - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="section-header">
+        <h2>Category Management</h2>
+        <p>Manage menu categories.</p>
+    </div>
+
+    <div style="margin-bottom:1.5rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;">
+        <a href="{% url 'orders:admin_dashboard' %}" class="btn btn-secondary">Back to Dashboard</a>
+        <a href="{% url 'orders:admin_category_add' %}" class="btn btn-primary">Add Category</a>
+    </div>
+
+    {% if categories %}
+    <div class="form-section">
+    <div class="table-responsive">
+    <table style="width:100%;border-collapse:collapse;">
+        <thead>
+            <tr style="border-bottom:2px solid var(--primary);">
+                <th style="text-align:left;padding:1rem;">Name</th>
+                <th style="text-align:left;padding:1rem;">Slug</th>
+                <th style="text-align:left;padding:1rem;">Description</th>
+                <th style="text-align:center;padding:1rem;">Status</th>
+                <th style="text-align:center;padding:1rem;">Items</th>
+                <th style="text-align:center;padding:1rem;">Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for cat in categories %}
+            <tr style="border-bottom:1px solid var(--border);">
+                <td style="padding:1rem; font-weight:600;">{{ cat.name }}</td>
+                <td style="padding:1rem;">{{ cat.slug }}</td>
+                <td style="padding:1rem; color:var(--muted);">{{ cat.description|default:"-" }}</td>
+                <td style="text-align:center;padding:1rem;">
+                    <span class="status-badge" style="{% if cat.is_active %}background:var(--success-bg);color:var(--success);border-color:#c3e6cb;{% else %}background:var(--danger-bg);color:var(--danger);border-color:#f5c6cb;{% endif %}">
+                        {% if cat.is_active %}Active{% else %}Inactive{% endif %}
+                    </span>
+                </td>
+                <td style="text-align:center;padding:1rem;">{{ cat.items.count }}</td>
+                <td style="text-align:center;padding:1rem;">
+                    <a href="{% url 'orders:admin_category_edit' cat.pk %}" class="btn btn-outline btn-sm" style="padding:0.35rem 0.8rem;font-size:0.85rem;margin-right:0.25rem;">Edit</a>
+                    <form method="post" action="{% url 'orders:admin_category_delete' cat.pk %}" style="display:inline;" onsubmit="return confirm('Delete this category? Items in it will also be deleted.');">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger);padding:0.35rem 0.8rem;font-size:0.85rem;">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    </div>
+
+    <div class="pagination" style="display:flex;justify-content:center;gap:0.5rem;margin-top:1.5rem;">
+        {% if categories.has_previous %}
+        <a href="?page={{ categories.previous_page_number }}" class="btn btn-outline" style="padding:0.4rem 0.9rem;">Previous</a>
+        {% endif %}
+        <span style="padding:0.4rem 0.9rem;">Page {{ categories.number }} of {{ categories.paginator.num_pages }}</span>
+        {% if categories.has_next %}
+        <a href="?page={{ categories.next_page_number }}" class="btn btn-outline" style="padding:0.4rem 0.9rem;">Next</a>
+        {% endif %}
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p>No categories yet. Add one to get started.</p>
+        <a href="{% url 'orders:admin_category_add' %}" class="btn btn-primary">Add Category</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}All Orders - Admin - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="section-header">
+        <h2>All Orders</h2>
+        <p>Manage customer orders.</p>
+    </div>
+
+    <a href="{% url 'orders:admin_dashboard' %}" class="btn btn-secondary" style="margin-bottom:1.5rem;display:inline-block;">Back to Dashboard</a>
+
+    <div class="form-section">
+    <div class="table-responsive">
+    <table style="width:100%;border-collapse:collapse;">
+        <thead>
+            <tr style="border-bottom:2px solid var(--primary);">
+                <th style="text-align:left;padding:1rem;">Order #</th>
+                <th style="text-align:left;padding:1rem;">Customer</th>
+                <th style="text-align:left;padding:1rem;">Phone</th>
+                <th style="text-align:left;padding:1rem;">Status</th>
+                <th style="text-align:right;padding:1rem;">Total</th>
+                <th style="text-align:left;padding:1rem;">Date</th>
+                <th style="text-align:center;padding:1rem;">Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for order in orders %}
+            <tr style="border-bottom:1px solid var(--border);">
+                <td style="padding:1rem; font-weight:bold;color:var(--charcoal);">#{{ order.pk }}</td>
+                <td style="padding:1rem;">{{ order.customer_name }}</td>
+                <td style="padding:1rem;">{{ order.customer_phone }}</td>
+                <td style="padding:1rem;">
+                    <span class="status-badge status-{{ order.status }}">
+                        {{ order.get_status_display }}
+                    </span>
+                </td>
+                <td style="text-align:right;padding:1rem; font-weight:bold;color:var(--primary);">₦{{ order.total|intcomma }}</td>
+                <td style="padding:1rem;color:var(--muted);font-size:0.9rem;">{{ order.created_at|date:"M d, Y h:i A" }}</td>
+                <td style="text-align:center;padding:1rem;">
+                    <a href="{% url 'orders:admin_order_detail' order.pk %}" class="btn btn-outline btn-sm" style="padding:0.4rem 0.9rem;font-size:0.85rem;">View</a>
+                </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="7" style="text-align:center;padding:1.5rem;color:var(--muted);">No orders found.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    </div>
+
+    <div class="pagination" style="display:flex;justify-content:center;gap:0.5rem;">
+        {% if orders.has_previous %}
+        <a href="?page={{ orders.previous_page_number }}" class="btn btn-outline" style="padding:0.4rem 0.9rem;">Previous</a>
+        {% endif %}
+        <span style="padding:0.4rem 0.9rem;">Page {{ orders.number }} of {{ orders.paginator.num_pages }}</span>
+        {% if orders.has_next %}
+        <a href="?page={{ orders.next_page_number }}" class="btn btn-outline" style="padding:0.4rem 0.9rem;">Next</a>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

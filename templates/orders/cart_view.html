@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Cart - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container" style="max-width: 800px;">
+    <div class="section-header">
+        <h2>Your Cart</h2>
+        <p>Review your order before checkout.</p>
+    </div>
+
+    {% if cart_items %}
+    {% if not all_in_stock %}
+    <div style="background:var(--warning-bg);border:1px solid #ffeeba;padding:1rem;border-radius:var(--radius);color:#856404;margin-bottom:1.5rem;">
+        <strong>Some items are out of stock:</strong> {{ out_of_stock_items }}
+    </div>
+    {% endif %}
+    <form method="post" action="{% url 'orders:cart_update' %}">
+        {% csrf_token %}
+        <div class="table-responsive">
+        <table class="cart-table" style="width:100%;border-collapse:collapse;">
+            <thead>
+                <tr style="border-bottom:2px solid var(--primary);">
+                    <th style="text-align:left;padding:1rem;">Item</th>
+                    <th style="text-align:center;padding:1rem;">Price</th>
+                    <th style="text-align:center;padding:1rem;">Qty</th>
+                    <th style="text-align:right;padding:1rem;">Subtotal</th>
+                    <th style="text-align:center;padding:1rem;">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for entry in cart_items %}
+                <tr style="border-bottom:1px solid var(--border);">
+                    <td style="padding:1rem;text-align:left;">
+                        <div style="font-weight:700;">{{ entry.item.name }}</div>
+                        {% if entry.item.track_inventory %}
+                        <div style="font-size:0.8rem;color:{% if entry.is_in_stock %}var(--muted){% else %}var(--danger){% endif %};">
+                            {% if not entry.is_in_stock %}
+                            Out of Stock
+                            {% else %}
+                            {{ entry.stock_quantity }} in stock
+                            {% endif %}
+                        </div>
+                        {% endif %}
+                    </td>
+                    <td style="padding:1rem;text-align:center;">₦{{ entry.item.price|intcomma }}</td>
+                    <td style="padding:1rem;text-align:center;">
+                        <input type="number" name="quantity-{{ entry.item.id }}" value="{{ entry.quantity }}" min="0" max="{% if entry.item.track_inventory %}{{ entry.stock_quantity }}{% else %}10{% endif %}" style="width:60px;padding:0.5rem;border:1px solid var(--border);border-radius:var(--radius);font-size:0.9rem;">
+                        <input type="hidden" name="item_id" value="{{ entry.item.id }}">
+                    </td>
+                    <td style="padding:1rem;text-align:right; font-weight:bold;">₦{{ entry.subtotal|intcomma }}</td>
+                    <td style="padding:1rem;text-align:center;">
+                        <form method="post" action="{% url 'orders:cart_remove' %}" style="display:inline;">
+                            {% csrf_token %}
+                            <input type="hidden" name="item_id" value="{{ entry.item.id }}">
+                            <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger);">Remove</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;margin-bottom:1.5rem;">
+            <div style="text-align:right;">
+                <div style="font-size:0.95rem;color:var(--muted);">Items Total: ₦{{ cart_total|intcomma }}</div>
+                {% if delivery_fee > 0 %}
+                <div style="font-size:0.95rem;color:var(--muted);">Delivery Fee: ₦{{ delivery_fee|intcomma }}</div>
+                {% endif %}
+                {% if tax > 0 %}
+                <div style="font-size:0.95rem;color:var(--muted);">Tax: ₦{{ tax|intcomma }}</div>
+                {% endif %}
+                <div style="font-size:1.4rem;font-weight:800;margin-top:0.25rem;color:var(--primary);">Grand Total: ₦{{ grand_total|intcomma }}</div>
+            </div>
+        </div>
+
+        <div style="display:flex;gap:0.75rem;margin-bottom:2rem;flex-wrap:wrap;">
+            <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;font-size:1rem;">Update Cart</button>
+            <button type="button" class="btn btn-outline" style="padding:0.8rem 1.8rem;font-size:1rem;color:var(--danger);border-color:var(--danger);" onclick="if(confirm('Clear entire cart?')){ document.getElementById('clear-form').submit(); }">Clear Cart</button>
+            <form id="clear-form" method="post" action="{% url 'orders:cart_clear' %}" style="display:none;">
+                {% csrf_token %}
+            </form>
+            <a href="{% url 'orders:checkout' %}" class="btn btn-primary" style="padding:0.8rem 1.8rem;font-size:1rem;margin-left:auto;">Proceed to Checkout</a>
+            <button type="button" class="btn btn-outline" style="padding:0.8rem 1.8rem;font-size:1rem;color:#25d366;border-color:#25d366;margin-left:0.5rem;" onclick="orderViaWhatsApp()">Order via WhatsApp</button>
+        </div>
+    </form>
+    {% else %}
+    <div class="empty-state">
+        <p>Your cart is empty.</p>
+        <a href="{% url 'orders:menu_list' %}" class="btn btn-primary">Browse Menu</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+<script>
+    function orderViaWhatsApp() {
+        var phone = "2347030084980";
+        var message = "Hello Ologunebi Signature Kitchen,%0A%0AI would like to place an order:%0A";
+        var cartItems = document.querySelectorAll('.cart-table tbody tr');
+        var total = 0;
+        cartItems.forEach(function(row) {
+            var name = row.querySelector('div[style*="font-weight:700"]').innerText;
+            var qty = row.querySelector('input[type="number"]').value;
+            var priceText = row.querySelector('td:nth-child(4)').innerText.replace('₦', '').replace(/,/g, '');
+            var price = parseFloat(priceText) || 0;
+            total += price;
+            message += "- " + name + " x " + qty + " - ₦" + price.toLocaleString() + "%0A";
+        });
+        message += "%0AGrand Total: ₦" + total.toLocaleString() + ".%0A%0APlease confirm availability and delivery time.";
+        var url = "https://wa.me/" + phone + "?text=" + message;
+        window.open(url, "_blank");
+    }
+</script>

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Payment Settings - Admin - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container" style="max-width: 600px;">
+    <div class="section-header">
+        <h2>Payment Settings</h2>
+        <p>Configure payment and delivery details.</p>
+    </div>
+
+    <div class="form-section">
+        <form method="post">
+            {% csrf_token %}
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Bank Name</label>
+                <input type="text" name="bank_name" value="{{ settings.bank_name }}" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Account Name</label>
+                <input type="text" name="account_name" value="{{ settings.account_name }}" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Account Number</label>
+                <input type="text" name="account_number" value="{{ settings.account_number }}" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Delivery Fee (₦)</label>
+                <input type="number" name="delivery_fee" value="{{ settings.delivery_fee }}" step="0.01" min="0" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Tax Rate (%)</label>
+                <input type="number" name="tax_rate" value="{{ settings.tax_rate }}" step="0.01" min="0" max="100" class="form-control" required>
+                <p style="font-size:0.85rem;color:var(--muted);margin-top:0.3rem;">Enter as percentage, e.g. 5.00 for 5% tax</p>
+            </div>
+            <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">Bank details are shown to customers on the checkout page. Delivery fee and tax are added to order totals.</p>
+            <button type="submit" class="btn btn-primary" style="padding:0.9rem 2rem;font-size:1rem;">Save Settings</button>
+        </form>
+    </div>
+</div>
+{% endblock %}

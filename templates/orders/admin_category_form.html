@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}{{ action }} Category - Admin - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container" style="max-width: 500px;">
+    <div class="section-header">
+        <h2>{{ action }} Category</h2>
+        <p>Fill in the details below.</p>
+    </div>
+
+    <div class="form-section">
+        <form method="post">
+            {% csrf_token %}
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Category Name *</label>
+                <input type="text" name="name" value="{% if category %}{{ category.name }}{% endif %}" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Slug (URL-friendly)</label>
+                <input type="text" name="slug" value="{% if category %}{{ category.slug }}{% endif %}" placeholder="e.g. soups" class="form-control">
+                <p style="font-size:0.85rem;color:var(--muted);margin-top:0.3rem;">Auto-generated from name if left blank.</p>
+            </div>
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Description</label>
+                <textarea name="description" rows="3" class="form-control">{% if category %}{{ category.description }}{% endif %}</textarea>
+            </div>
+            <div class="form-group">
+                <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--charcoal);">
+                    <input type="checkbox" name="is_active" {% if category %}{% if category.is_active %}checked{% endif %}{% else %}checked{% endif %}>
+                    Active (visible on menu)
+                </label>
+            </div>
+            <button type="submit" class="btn btn-primary" style="padding:0.9rem 2rem;font-size:1rem;">{{ action }}</button>
+            <a href="{% url 'orders:admin_categories' %}" class="btn btn-secondary" style="margin-left:0.5rem;padding:0.9rem 2rem;">Cancel</a>
+        </form>
+    </div>
+</div>
+{% endblock %}

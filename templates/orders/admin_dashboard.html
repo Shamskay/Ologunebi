@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Admin Dashboard - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="section-header">
+        <h2>Admin Dashboard</h2>
+        <p>Manage your kitchen operations.</p>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1.25rem;margin-bottom:2rem;">
+        <div class="form-section" style="padding:1.5rem;">
+            <div style="font-size:0.85rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:0.5rem;">Total Orders</div>
+            <div style="font-size:2rem;font-weight:800;color:var(--primary);">{{ total_orders }}</div>
+        </div>
+        <div class="form-section" style="padding:1.5rem;">
+            <div style="font-size:0.85rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:0.5rem;">Total Revenue</div>
+            <div style="font-size:2rem;font-weight:800;color:var(--primary);">₦{{ total_revenue|intcomma }}</div>
+        </div>
+        <div class="form-section" style="padding:1.5rem;">
+            <div style="font-size:0.85rem;color:var(--warning);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:0.5rem;">Pending Payment</div>
+            <div style="font-size:2rem;font-weight:800;color:var(--warning);">{{ pending_orders }}</div>
+        </div>
+        <div class="form-section" style="padding:1.5rem;">
+            <div style="font-size:0.85rem;color:var(--success);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:0.5rem;">Delivered</div>
+            <div style="font-size:2rem;font-weight:800;color:var(--success);">{{ delivered_orders }}</div>
+        </div>
+    </div>
+
+    <div class="form-section" style="margin-bottom:2rem;">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Orders by Status</h3>
+        <div class="table-responsive">
+        <table style="width:100%;border-collapse:collapse;">
+            <thead>
+                <tr style="border-bottom:2px solid var(--primary);">
+                    <th style="text-align:left;padding:1rem;">Status</th>
+                    <th style="text-align:right;padding:1rem;">Count</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for entry in orders_by_status %}
+                <tr style="border-bottom:1px solid var(--border);">
+                    <td style="padding:1rem;">{{ entry.status|title }}</td>
+                    <td style="text-align:right;padding:1rem; font-weight:bold;color:var(--primary);">{{ entry.count }}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="2" style="text-align:center;padding:1.5rem;color:var(--muted);">No orders yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
+    </div>
+
+    <div class="form-section">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Recent Orders</h3>
+        <div class="table-responsive">
+        <table style="width:100%;border-collapse:collapse;">
+            <thead>
+                <tr style="border-bottom:2px solid var(--primary);">
+                    <th style="text-align:left;padding:1rem;">Order #</th>
+                    <th style="text-align:left;padding:1rem;">Customer</th>
+                    <th style="text-align:left;padding:1rem;">Status</th>
+                    <th style="text-align:right;padding:1rem;">Total</th>
+                    <th style="text-align:left;padding:1rem;">Date</th>
+                    <th style="text-align:center;padding:1rem;">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for order in recent_orders %}
+                <tr style="border-bottom:1px solid var(--border);">
+                    <td style="padding:1rem; font-weight:bold;color:var(--charcoal);">#{{ order.pk }}</td>
+                    <td style="padding:1rem;">{{ order.customer_name }}</td>
+                    <td style="padding:1rem;">
+                        <span class="status-badge status-{{ order.status }}">
+                            {{ order.get_status_display }}
+                        </span>
+                    </td>
+                    <td style="text-align:right;padding:1rem; font-weight:bold;color:var(--primary);">₦{{ order.total|intcomma }}</td>
+                    <td style="padding:1rem;color:var(--muted);font-size:0.9rem;">{{ order.created_at|date:"M d, Y h:i A" }}</td>
+                    <td style="text-align:center;padding:1rem;">
+                        <a href="{% url 'orders:admin_order_detail' order.pk %}" class="btn btn-outline btn-sm" style="padding:0.4rem 0.9rem;font-size:0.85rem;">View</a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="6" style="text-align:center;padding:1.5rem;color:var(--muted);">No recent orders.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
+    </div>
+
+    <div style="margin-top:2rem;display:flex;gap:0.75rem;flex-wrap:wrap;">
+        <a href="{% url 'orders:admin_orders' %}" class="btn btn-primary">All Orders</a>
+        <a href="{% url 'orders:admin_payment_settings' %}" class="btn btn-outline">Payment Settings</a>
+        <a href="{% url 'orders:admin_categories' %}" class="btn btn-outline">Categories</a>
+        <a href="{% url 'orders:admin_menu_items' %}" class="btn btn-outline">Menu Items</a>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Checkout - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container" style="max-width: 800px;">
+    <div class="section-header">
+        <h2>Checkout</h2>
+        <p>Complete your order and upload your payment receipt.</p>
+    </div>
+
+    <div class="form-section">
+        {% if not all_in_stock %}
+        <div style="background:var(--warning-bg);border:1px solid #ffeeba;padding:1rem;border-radius:var(--radius);color:#856404;margin-bottom:1.5rem;">
+            <strong>Some items are out of stock:</strong> {{ out_of_stock_items }}
+        </div>
+        {% endif %}
+        <form method="post" enctype="multipart/form-data">
+            {% csrf_token %}
+
+            <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Delivery Details</h3>
+            <p style="color:var(--muted);margin-bottom:1.5rem;">Please enter your delivery address. All fields marked * are required.</p>
+
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Full Name *</label>
+                <input type="text" name="customer_name" value="{{ request.user.get_full_name|default:request.user.username }}" class="form-control" required>
+            </div>
+
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Phone Number *</label>
+                <input type="tel" name="customer_phone" value="" class="form-control" required>
+            </div>
+
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Email Address</label>
+                <input type="email" name="customer_email" value="{{ request.user.email }}" class="form-control">
+            </div>
+
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Delivery Address *</label>
+                <textarea name="customer_address" rows="4" class="form-control" required>{% if default_address %}{{ default_address.full_address }}{% endif %}</textarea>
+            </div>
+
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Scheduled Delivery Date/Time</label>
+                <input type="datetime-local" name="scheduled_for" class="form-control">
+                <p style="font-size:0.85rem;color:var(--muted);margin-top:0.3rem;">Optional. Leave blank for immediate delivery.</p>
+            </div>
+
+            <h3 style="color:var(--primary);margin:2rem 0 1rem 0;font-family:'Playfair Display',Georgia,serif;">Payment Details</h3>
+            <p style="color:var(--muted);margin-bottom:1rem;">Transfer the total amount to the account below, then upload your payment receipt.</p>
+
+            <div style="background:var(--cream);padding:1.5rem;border-radius:var(--radius);border-left:4px solid var(--primary);margin-bottom:1.5rem;">
+                <p style="margin:0.25rem 0;"><strong>Bank:</strong> {{ payment_settings.bank_name }}</p>
+                <p style="margin:0.25rem 0;"><strong>Account Name:</strong> {{ payment_settings.account_name }}</p>
+                <p style="margin:0.25rem 0;font-size:1.3rem;font-weight:800;color:var(--primary);"><strong>Account Number:</strong> {{ payment_settings.account_number }}</p>
+            </div>
+
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Upload Payment Receipt *</label>
+                <input type="file" name="receipt" accept="image/*,.pdf" class="form-control" required>
+                <p style="font-size:0.85rem;color:var(--muted);margin-top:0.3rem;">Accepted formats: JPG, PNG, PDF</p>
+            </div>
+
+            <div class="form-group">
+                <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Order Summary</label>
+                <ul style="list-style:none;margin:0;padding:0;">
+                    {% for entry in cart_items %}
+                    <li style="margin-bottom:0.5rem;display:flex;justify-content:space-between;color:var(--charcoal);">{{ entry.item.name }} x {{ entry.quantity }} <span style="font-weight:700;">₦{{ entry.subtotal|intcomma }}</span></li>
+                    {% endfor %}
+                    {% if delivery_fee > 0 %}
+                    <li style="margin-bottom:0.5rem;display:flex;justify-content:space-between;color:var(--muted);">Delivery Fee <span style="font-weight:600;">₦{{ delivery_fee|intcomma }}</span></li>
+                    {% endif %}
+                    {% if tax > 0 %}
+                    <li style="margin-bottom:0.5rem;display:flex;justify-content:space-between;color:var(--muted);">Tax <span style="font-weight:600;">₦{{ tax|intcomma }}</span></li>
+                    {% endif %}
+                    <li style="margin-top:0.75rem;font-weight:800;padding-top:0.75rem;border-top:1px solid var(--border);display:flex;justify-content:space-between;color:var(--primary);">Grand Total <span>₦{{ grand_total|intcomma }}</span></li>
+                </ul>
+                <p style="font-size:0.85rem;color:var(--muted);margin-top:0.5rem;">Grand total includes items, delivery fee, and tax.</p>
+            </div>
+
+            <div style="display:flex;gap:0.75rem;margin-top:1rem;flex-wrap:wrap;">
+                <button type="submit" class="btn btn-primary" style="padding:0.9rem 2rem;font-size:1rem;">Place Order</button>
+                <a href="{% url 'orders:cart_view' %}" class="btn btn-secondary" style="padding:0.9rem 2rem;font-size:1rem;">Back to Cart</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            var scheduledInput = document.querySelector('input[name="scheduled_for"]');
+            if (scheduledInput) {
+                var now = new Date();
+                now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+                scheduledInput.min = now.toISOString().slice(0, 16);
+            }
+        });
+    </script>
+{% endblock %}

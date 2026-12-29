@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Order #{{ order.pk }} - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container" style="max-width: 800px;">
+    <div class="order-header">
+        <h1>Order #{{ order.pk }}</h1>
+        <span class="status-badge status-{{ order.status }}">
+            {{ order.get_status_display }}
+        </span>
+    </div>
+
+    <p style="color:var(--muted);margin-bottom:2rem;">Placed on: {{ order.created_at|date:"M d, Y h:i A" }}</p>
+    {% if order.scheduled_for %}
+    <p style="color:var(--muted);margin-bottom:2rem;">Scheduled delivery: {{ order.scheduled_for|date:"M d, Y h:i A" }}</p>
+    {% endif %}
+
+    <div class="form-section">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Order Items</h3>
+        <div class="table-responsive">
+        <table style="width:100%;border-collapse:collapse;">
+            <thead>
+                <tr style="border-bottom:2px solid var(--primary);">
+                    <th style="text-align:left;padding:1rem;">Item</th>
+                    <th style="text-align:center;padding:1rem;">Qty</th>
+                    <th style="text-align:right;padding:1rem;">Price</th>
+                    <th style="text-align:right;padding:1rem;">Subtotal</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in order.items.all %}
+                <tr style="border-bottom:1px solid var(--border);">
+                    <td style="padding:1rem;text-align:left;">{{ item.menu_item.name }}</td>
+                    <td style="padding:1rem;text-align:center;">{{ item.quantity }}</td>
+                    <td style="padding:1rem;text-align:right;">₦{{ item.price|intcomma }}</td>
+                    <td style="padding:1rem;text-align:right; font-weight:bold;">₦{{ item.subtotal|intcomma }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
+        <div style="display:flex;justify-content:flex-end;font-weight:800;font-size:1.2rem;margin-top:1rem;color:var(--primary);">Total: ₦{{ order.total|intcomma }}</div>
+        {% if order.delivery_fee > 0 or order.tax > 0 %}
+        <div style="display:flex;justify-content:flex-end;font-size:0.95rem;color:var(--muted);margin-top:0.5rem;">
+            <span style="margin-right:1.5rem;">Items: ₦{{ order.items_total|intcomma }}</span>
+            {% if order.delivery_fee > 0 %}<span style="margin-right:1.5rem;">Delivery: ₦{{ order.delivery_fee|intcomma }}</span>{% endif %}
+            {% if order.tax > 0 %}<span>Tax: ₦{{ order.tax|intcomma }}</span>{% endif %}
+        </div>
+        {% endif %}
+    </div>
+
+    {% if receipt %}
+    <div class="form-section">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Payment Receipt</h3>
+        <p style="color:var(--muted);margin-bottom:1rem;">Uploaded on: {{ receipt.uploaded_at|date:"M d, Y h:i A" }}</p>
+        {% if receipt.is_verified %}
+        <span class="status-badge status-payment_received">Verified ✓</span>
+        {% else %}
+        <span class="status-badge status-pending">Pending Verification</span>
+        {% endif %}
+        {% if receipt.admin_note %}
+        <p style="margin-top:0.75rem;"><strong style="color:var(--charcoal);">Admin Note:</strong> {{ receipt.admin_note }}</p>
+        {% endif %}
+
+        {% if receipt.is_verified %}
+        <a href="{% url 'orders:download_invoice' order.pk %}" class="btn btn-primary" style="margin-top:0.75rem;padding:0.7rem 1.5rem;">Download Invoice (Paid)</a>
+        {% endif %}
+
+        {% if not receipt.is_verified %}
+        <form method="post" enctype="multipart/form-data" style="margin-top:1.5rem;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="reupload_receipt">
+            <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Re-upload Payment Receipt</label>
+            <input type="file" name="receipt" accept="image/*,.pdf" class="form-control" required>
+            <p style="font-size:0.85rem;color:var(--muted);margin-top:0.3rem;">Replace with new proof of payment</p>
+            <button type="submit" class="btn btn-primary" style="margin-top:0.5rem;padding:0.7rem 1.5rem;">Upload Receipt</button>
+        </form>
+        {% endif %}
+    </div>
+    {% else %}
+    <div style="background:var(--warning-bg);border:1px solid #ffeeba;padding:1.5rem;border-radius:var(--radius);color:#856404;margin-bottom:2rem;">
+        <p style="margin:0;"><strong>No payment receipt uploaded yet.</strong> Please upload proof of payment to verify your order.</p>
+    </div>
+    <form method="post" enctype="multipart/form-data" style="margin-bottom:2rem;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="reupload_receipt">
+        <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Upload Payment Receipt</label>
+        <input type="file" name="receipt" accept="image/*,.pdf" class="form-control" required>
+        <p style="font-size:0.85rem;color:var(--muted);margin-top:0.3rem;">Accepted formats: JPG, PNG, PDF</p>
+        <button type="submit" class="btn btn-primary" style="margin-top:0.5rem;">Upload Receipt</button>
+    </form>
+    {% endif %}
+
+    {% if order_messages %}
+    <div class="form-section">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Message History</h3>
+        {% for msg in order_messages %}
+        <div style="background:{% if msg.sender == 'admin' %}#f9f7f3{% else %}#eef4ff{% endif %};padding:1rem;border-radius:var(--radius);margin-bottom:0.75rem;border-left:4px solid {% if msg.sender == 'admin' %}var(--primary){% else %}#3b82f6{% endif %};">
+            <p style="margin:0 0 0.5rem 0;">{{ msg.message }}</p>
+            <p style="margin:0;font-size:0.85rem;color:var(--muted);">{{ msg.sender|title }} on {{ msg.created_at|date:"M d, Y h:i A" }}</p>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="form-section">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Send a Message to Admin</h3>
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="send_reply">
+            <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Your Message:</label>
+            <textarea name="message" rows="4" class="form-control" placeholder="e.g. I have made another payment. Please check." required></textarea>
+            <p style="font-size:0.85rem;color:var(--muted);margin-top:0.3rem;">Use this to ask about payment status, resend proof, or ask questions about your order.</p>
+            <button type="submit" class="btn btn-primary" style="margin-top:0.5rem;">Send Message</button>
+        </form>
+    </div>
+
+    {% if user.is_authenticated and order.user == request.user and (order.status == "pending" or order.status == "payment_received") %}
+    <div class="form-section" style="display:inline-block;">
+        <form method="post" action="{% url 'orders:cancel_order' order.pk %}" onsubmit="return confirm('Are you sure you want to cancel this order?');" style="display:inline;">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-outline" style="color:var(--danger);border-color:var(--danger);padding:0.8rem 1.8rem;">Cancel Order</button>
+        </form>
+    </div>
+    {% endif %}
+
+    <div style="margin-top:2rem;text-align:center;">
+        <a href="{% url 'orders:menu_list' %}" class="btn btn-secondary" style="padding:0.8rem 1.8rem;">Back to Menu</a>
+    </div>
+</div>
+{% endblock %}
