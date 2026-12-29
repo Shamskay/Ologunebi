@@ -28,14 +28,16 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get(
-    "DJANGO_SECRET_KEY",
-    "django-insecure-f8e33w5z0$8*o5fi1$kstlt!cu6vu8n!h9p(1)pxwd*1bl3n4(",
-)
+SECRET_KEY = config('DJANGO_SECRET_KEY')
+# SECRET_KEY = os.environ.get(
+#     "DJANGO_SECRET_KEY",
+#     "django-insecure-f8e33w5z0$8*o5fi1$kstlt!cu6vu8n!h9p(1)pxwd*1bl3n4(",
+# )
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get("DJANGO_DEBUG", "False").lower() in ("true", "1", "yes")
+# DEBUG = os.environ.get("DJANGO_DEBUG", "False").lower() in ("true", "1", "yes")
 
+DEBUG = True
 # ALLOWED_HOSTS = [
 #     h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h.strip()
 # ]
@@ -113,6 +115,10 @@ DATABASES = {
         ssl_require=_db_url.startswith('postgres'),
     ),
 }
+
+STATIC_URL = 'static/'
+STATICFILES_DIRS = [BASE_DIR / 'static']
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Media files (receipt uploads)
 MEDIA_URL = "/media/"
