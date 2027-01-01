@@ -20,11 +20,17 @@
     <div style="background:var(--warning-bg, #fff3cd);border:1px solid #ffeeba;padding:1rem;border-radius:var(--radius);margin-bottom:1.5rem;">
         <strong>Order Cancelled.</strong>
         {% if order.refund_status == "pending" %}
+        {% if receipt and not receipt.is_verified %}
+        We're reviewing your payment receipt. If payment is confirmed, we'll refund your bank details within 3-5 business days.
+        {% elif receipt %}
         Your payment will be refunded to your bank account within 3-5 business days.
+        {% else %}
+        We're reviewing your refund request. If payment was made, we'll process the refund to your bank details.
+        {% endif %}
         {% elif order.refund_status == "refunded" %}
         Your refund has been processed.
         {% else %}
-        No payment was charged, so no refund is due.
+        No refund is due at this time. If you believe you made a payment, contact us with your receipt so we can review it.
         {% endif %}
     </div>
     {% endif %}
@@ -32,7 +38,7 @@
     {% if order.status == "cancelled" and order.refund_status == "pending" %}
     <div class="form-section" style="margin-bottom:2rem;">
         <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Refund Bank Details</h3>
-        <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">Please provide your bank details for the refund. The account holder name must match the name on your order ({{ order.customer_name }}).</p>
+        <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">Please provide your bank details for the refund. The account holder name must match the name on your order ({{ order.customer_name }}). Your refund will be processed only after we confirm your payment receipt.</p>
         {% if order.refund_bank_name or order.refund_account_number or order.refund_account_name %}
         <div style="background:var(--white);border:1px solid var(--border);padding:1rem;border-radius:var(--radius);margin-bottom:1rem;">
             <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Bank:</strong> {{ order.refund_bank_name }}</p>
@@ -42,24 +48,48 @@
         </div>
         <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">Details already submitted. You can update them below if needed.</p>
         {% endif %}
-        <form method="post" action="{% url 'orders:submit_refund_details' order.pk %}?token={{ order.access_token|urlencode }}">
+<form id="refund-bank-form" method="post" action="{% url 'orders:submit_refund_details' order.pk %}?token={{ order.access_token|urlencode }}">
             {% csrf_token %}
             <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Bank Name:</label>
             <input type="text" name="refund_bank_name" value="{{ order.refund_bank_name }}" class="form-control" style="margin-bottom:1rem;" required>
             <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Account Number:</label>
-            <input type="text" name="refund_account_number" value="{{ order.refund_account_number }}" class="form-control" style="margin-bottom:1rem;" required>
+            <input type="text" name="refund_account_number" value="{{ order.refund_account_number }}" class="form-control" style="margin-bottom:0.5rem;" required>
+            <p style="margin:0 0 1rem 0;font-size:0.85rem;color:var(--muted);">Account Number must contain only digits (no asterisks or spaces).</p>
             <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Account Holder Name:</label>
             <input type="text" name="refund_account_name" value="{{ order.refund_account_name }}" class="form-control" style="margin-bottom:1rem;" required>
             <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;">Submit Bank Details</button>
+            <button type="button" class="btn btn-outline" style="padding:0.8rem 1.8rem;margin-top:0.75rem;color:#25d366;border-color:#25d366;" onclick="requestRefundViaWhatsApp()">Request Refund via WhatsApp</button>
         </form>
-        <div style="margin-top:1rem;">
-            <button type="button" class="btn btn-outline" style="padding:0.8rem 1.8rem;color:#25d366;border-color:#25d366;" onclick="requestRefundViaWhatsApp()">Request Refund via WhatsApp</button>
-        </div>
     </div>
     <script>
         function requestRefundViaWhatsApp() {
+            var form = document.getElementById("refund-bank-form");
+            if (!form || !form.checkValidity()) {
+                if (form) {
+                    form.reportValidity();
+                }
+                return;
+            }
+            var bank = form.elements["refund_bank_name"].value.trim();
+            var account = form.elements["refund_account_number"].value.trim();
+            var accountName = form.elements["refund_account_name"].value.trim();
+            if (!bank || !account || !accountName) {
+                alert("Please fill in your bank details before requesting a refund via WhatsApp.");
+                return;
+            }
+            if (!/^\d+$/.test(account)) {
+                alert("Account Number must contain only digits. Please correct it before requesting a refund via WhatsApp.");
+                form.elements["refund_account_number"].focus();
+                return;
+            }
             var phone = "2347030084980";
-            var message = "Hello Ologunebi Signature Kitchen,%0AI would like to request a refund for Order #{{ order.pk }}.%0APlease find my payment receipt screenshot and cancellation confirmation attached.%0AMy bank details:%0A- Bank Name: [Your Bank]%0A- Account Number: [Your Account Number]%0A- Account Name: [Name on Account]%0APlease verify and process my refund. Thank you.";
+            var message = "Hello Ologunebi Signature Kitchen,\n\n"
+                + "I would like to request a refund for Order #{{ order.pk }}.\n\n"
+                + "My bank details:\n"
+                + "- Bank Name: " + bank + "\n"
+                + "- Account Number: " + account + "\n"
+                + "- Account Name: " + accountName + "\n\n"
+                + "Please verify and process my refund. Thank you.";
             var url = "https://wa.me/" + phone + "?text=" + encodeURIComponent(message);
             var a = document.createElement("a");
             a.href = url;

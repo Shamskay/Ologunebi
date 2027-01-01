@@ -317,6 +317,118 @@ class RefundCancelTests(TestCase):
         self.tracked.refresh_from_db()
         self.assertEqual(self.tracked.stock_quantity, 8)
 
+    def add_receipt(self, order, verified=False):
+        return PaymentReceipt.objects.create(
+            order=order,
+            file=SimpleUploadedFile("receipt.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            is_verified=verified,
+        )
+
+    def test_customer_cancel_pending_with_receipt_marks_refund_pending(self):
+        order = self.make_order(status="pending", refund_status="none")
+        self.add_receipt(order)
+        token = make_order_token(order)
+        url = f"{reverse('orders:cancel_order', args=[order.pk])}?{urlencode({'token': token})}"
+
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "cancelled")
+        self.assertEqual(order.refund_status, "pending")
+
+    def test_customer_can_submit_bank_details_and_admin_mark_refunded(self):
+        order = self.make_order(status="pending", refund_status="none")
+        self.add_receipt(order)
+        token = make_order_token(order)
+        cancel_url = f"{reverse('orders:cancel_order', args=[order.pk])}?{urlencode({'token': token})}"
+        self.client.post(cancel_url)
+
+        refund_url = f"{reverse('orders:submit_refund_details', args=[order.pk])}?{urlencode({'token': token})}"
+        response = self.client.post(refund_url, {
+            "refund_bank_name": "Test Bank",
+            "refund_account_number": "1234567890",
+            "refund_account_name": "John Doe",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_status, "pending")
+        self.assertEqual(order.refund_bank_name, "Test Bank")
+
+        self.client.login(username="staff", password="staffpass123")
+        response = self.client.post(reverse("orders:admin_mark_refunded", args=[order.pk]), {
+            "refund_note": "Refunded after receipt review",
+            "refund_reference": "REF-456",
+            "refund_method": "bank_transfer",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_status, "refunded")
+        self.assertTrue(CreditNote.objects.filter(order=order).exists())
+
+    def test_customer_cancel_pending_without_receipt_marks_no_refund(self):
+        order = self.make_order(status="pending", refund_status="none")
+        token = make_order_token(order)
+        url = f"{reverse('orders:cancel_order', args=[order.pk])}?{urlencode({'token': token})}"
+
+        self.client.post(url)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "cancelled")
+        self.assertEqual(order.refund_status, "none")
+
+        refund_url = f"{reverse('orders:submit_refund_details', args=[order.pk])}?{urlencode({'token': token})}"
+        response = self.client.post(refund_url, {
+            "refund_bank_name": "Test Bank",
+            "refund_account_number": "1234567890",
+            "refund_account_name": "John Doe",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_status, "none")
+
+    def test_admin_verify_payment_does_not_revive_cancelled_order(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        receipt = self.add_receipt(order, verified=False)
+        self.client.login(username="staff", password="staffpass123")
+        response = self.client.post(reverse("orders:admin_order_detail", args=[order.pk]), {
+            "action": "verify_payment",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        receipt.refresh_from_db()
+        self.assertEqual(order.status, "cancelled")
+        self.assertEqual(order.refund_status, "pending")
+        self.assertTrue(receipt.is_verified)
+        self.assertFalse(CreditNote.objects.filter(order=order).exists())
+
+    def test_admin_reject_payment_does_not_revive_cancelled_order(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        receipt = self.add_receipt(order, verified=False)
+        self.client.login(username="staff", password="staffpass123")
+        response = self.client.post(reverse("orders:admin_order_detail", args=[order.pk]), {
+            "action": "reject_payment",
+            "admin_note": "Receipt not credible",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        receipt.refresh_from_db()
+        self.assertEqual(order.status, "cancelled")
+        self.assertEqual(order.refund_status, "none")
+        self.assertFalse(receipt.is_verified)
+
+    def test_refund_rejects_non_numeric_account_number(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        token = make_order_token(order)
+        url = f"{reverse('orders:submit_refund_details', args=[order.pk])}?{urlencode({'token': token})}"
+        response = self.client.post(url, {
+            "refund_bank_name": "Test Bank",
+            "refund_account_number": "2058*86734",
+            "refund_account_name": "John Doe",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_bank_name, "")
+        self.assertEqual(order.refund_account_number, "")
+
     def test_admin_mark_refunded_records_details_and_ignores_second_mark(self):
         order = self.make_order(user=self.owner, status="cancelled", refund_status="pending")
         order.refund_bank_name = "Test Bank"
@@ -663,6 +775,10 @@ class OrderAccessTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "******7890")
+        self.assertContains(response, 'id="refund-bank-form"')
+        self.assertContains(response, 'form.elements["refund_bank_name"]')
+        self.assertContains(response, "Request Refund via WhatsApp")
+        self.assertContains(response, "must contain only digits")
 
     def test_guest_can_cancel_with_token_and_restores_stock(self):
         order = self.make_order(status="pending")

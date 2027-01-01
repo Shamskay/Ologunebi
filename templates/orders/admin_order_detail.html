@@ -159,6 +159,9 @@
 
     <div class="form-section" style="margin-bottom:2rem;">
         <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Refund</h3>
+        {% if order.status == "cancelled" %}
+        <p style="color:var(--muted);font-size:0.9rem;margin-bottom:0.75rem;">This order was cancelled. Use the refund flow below; verifying the receipt will not change the order status.</p>
+        {% endif %}
         <p style="color:var(--muted);margin-bottom:0.75rem;">Status: <strong>{{ order.get_refund_status_display }}</strong>{% if order.refunded_at %} on {{ order.refunded_at|date:"M d, Y h:i A" }}{% endif %}</p>
         {% if order.refund_note %}<p style="color:var(--muted);margin-bottom:0.75rem;">Note: {{ order.refund_note }}</p>{% endif %}
         {% if order.refund_bank_name or order.refund_account_number or order.refund_account_name %}

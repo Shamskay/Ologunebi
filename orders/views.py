@@ -545,6 +545,14 @@ def get_accessible_order(request, order_id):
     raise Http404
 
 
+def has_payment_receipt(order):
+    try:
+        order.receipt
+    except PaymentReceipt.DoesNotExist:
+        return False
+    return True
+
+
 def order_status_url(order):
     return f"{reverse('orders:order_status', args=[order.pk])}?{urlencode({'token': order.access_token})}"
 
@@ -621,8 +629,8 @@ def cancel_order(request, order_id):
                 if mi.track_inventory and mi.stock_quantity is not None:
                     mi.stock_quantity = mi.stock_quantity + item.quantity
                     mi.save(update_fields=["stock_quantity"])
-            # Determine refund eligibility: only if payment was verified
-            if order.status == "payment_received":
+            was_payment_received = order.status == "payment_received"
+            if was_payment_received or has_payment_receipt(order):
                 order.refund_status = "pending"
             else:
                 order.refund_status = "none"
@@ -633,11 +641,14 @@ def cancel_order(request, order_id):
             if order.customer_email:
                 try:
                     from django.core.mail import send_mail
-                    refund_msg = (
-                        "Your payment will be refunded to your bank account within 3-5 business days."
-                        if order.refund_status == "pending"
-                        else "No payment was charged, so no refund is due."
-                    )
+                    if order.refund_status == "pending":
+                        refund_msg = (
+                            "Your payment will be refunded to your bank account within 3-5 business days."
+                            if was_payment_received
+                            else "We received your cancellation. If payment was made, we are reviewing your receipt and will refund you once it is confirmed."
+                        )
+                    else:
+                        refund_msg = "No payment was charged, so no refund is due."
                     send_mail(
                         subject=f"Order #{order.pk} Cancelled - Ologunebi Signature Kitchen",
                         message=(
@@ -669,6 +680,9 @@ def submit_refund_details(request, order_id):
     account_name = request.POST.get("refund_account_name", "").strip()
     if not bank_name or not account_number or not account_name:
         messages.error(request, "All bank details are required.")
+        return redirect(order_status_url(order))
+    if not account_number.isdigit():
+        messages.error(request, "Account Number must contain only digits.")
         return redirect(order_status_url(order))
     # Name matching: account holder name must partially match customer name (case-insensitive)
     customer_name = (order.customer_name or "").lower()
@@ -721,7 +735,8 @@ def admin_cancel_order(request, order_id):
                 if mi.track_inventory and mi.stock_quantity is not None:
                     mi.stock_quantity = mi.stock_quantity + item.quantity
                     mi.save(update_fields=["stock_quantity"])
-            if order.status == "payment_received":
+            was_payment_received = order.status == "payment_received"
+            if was_payment_received or has_payment_receipt(order):
                 order.refund_status = "pending"
             else:
                 order.refund_status = "none"
@@ -746,6 +761,9 @@ def admin_mark_refunded(request, order_id):
         bn = request.POST.get("refund_bank_name", "").strip()
         an = request.POST.get("refund_account_number", "").strip()
         aname = request.POST.get("refund_account_name", "").strip()
+        if an and not an.isdigit():
+            messages.error(request, "Account Number must contain only digits.")
+            return redirect("orders:admin_order_detail", order_id=order_id)
         if bn:
             order.refund_bank_name = bn
         if an:
@@ -1170,24 +1188,53 @@ def admin_order_detail(request, order_id):
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "verify_payment":
-            order.status = "payment_received"
-            order.save()
-            if receipt:
-                receipt.is_verified = True
-                receipt.save()
-            messages.success(request, f"Payment for Order #{order.pk} has been verified.")
+            if order.status == "cancelled":
+                if receipt:
+                    receipt.is_verified = True
+                    receipt.save()
+                    if order.refund_status == "pending":
+                        messages.warning(request, "Order is cancelled. Receipt verified; status unchanged. Use the refund flow to process the refund.")
+                    else:
+                        messages.warning(request, "Order is cancelled. Receipt verified, but no refund is due.")
+                else:
+                    messages.error(request, "Cannot verify payment for a cancelled order without a receipt.")
+                return redirect("orders:admin_order_detail", order_id=order.pk)
+            if order.status in ("pending", "payment_received"):
+                order.status = "payment_received"
+                order.save()
+                if receipt:
+                    receipt.is_verified = True
+                    receipt.save()
+                messages.success(request, f"Payment for Order #{order.pk} has been verified.")
+                return redirect("orders:admin_order_detail", order_id=order.pk)
+            messages.error(request, f"Order #{order.pk} cannot be verified at this stage.")
             return redirect("orders:admin_order_detail", order_id=order.pk)
         elif action == "reject_payment":
-            order.status = "pending"
-            order.save()
-            if receipt:
-                receipt.is_verified = False
-                receipt.save()
             admin_note = request.POST.get("admin_note", "").strip()
-            if admin_note and receipt:
-                receipt.admin_note = admin_note
-                receipt.save()
-            messages.warning(request, f"Payment for Order #{order.pk} was rejected.")
+            if order.status == "cancelled":
+                if receipt:
+                    receipt.is_verified = False
+                    if admin_note:
+                        receipt.admin_note = admin_note
+                    receipt.save()
+                    if order.refund_status == "pending":
+                        order.refund_status = "none"
+                        order.save()
+                    messages.warning(request, "Order remains cancelled. Receipt marked unverified.")
+                else:
+                    messages.error(request, "Cannot reject payment for a cancelled order without a receipt.")
+                return redirect("orders:admin_order_detail", order_id=order.pk)
+            if order.status in ("pending", "payment_received"):
+                order.status = "pending"
+                order.save()
+                if receipt:
+                    receipt.is_verified = False
+                    if admin_note:
+                        receipt.admin_note = admin_note
+                    receipt.save()
+                messages.warning(request, f"Payment for Order #{order.pk} was rejected.")
+                return redirect("orders:admin_order_detail", order_id=order.pk)
+            messages.error(request, f"Order #{order.pk} cannot be rejected at this stage.")
             return redirect("orders:admin_order_detail", order_id=order.pk)
         elif action == "update_status":
             new_status = request.POST.get("status")
