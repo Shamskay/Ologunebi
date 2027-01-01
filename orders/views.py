@@ -13,10 +13,14 @@ from django.http import Http404
 from django.utils import timezone
 from django.urls import reverse
 from datetime import timedelta
+from io import BytesIO
 from urllib.parse import quote, urlencode
 from django_ratelimit.decorators import ratelimit
 
-from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, OrderMessage, Address, Review
+from django.core.files.base import ContentFile
+from django.http import FileResponse, Http404
+
+from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, OrderMessage, Address, Review, Invoice, CreditNote
 
 
 # Image validation constants
@@ -554,6 +558,7 @@ def order_status(request, order_id):
         receipt = None
 
     order_messages = order.messages.all()
+    credit_note = CreditNote.objects.filter(order=order).first()
 
     if request.method == "POST":
         action = request.POST.get("action")
@@ -596,6 +601,7 @@ def order_status(request, order_id):
         "order": order,
         "receipt": receipt,
         "order_messages": order_messages,
+        "credit_note": credit_note,
         "can_cancel": can_cancel,
     }
     return render(request, "orders/order_status.html", context)
@@ -728,28 +734,72 @@ def admin_cancel_order(request, order_id):
 
 
 @staff_member_required
+@require_POST
 def admin_mark_refunded(request, order_id):
-    if request.method == "POST":
-        with transaction.atomic():
-            order = Order.objects.select_for_update().get(pk=order_id)
-            if order.status == "cancelled" and order.refund_status == "pending":
-                # Allow admin to override bank details
-                bn = request.POST.get("refund_bank_name", "").strip()
-                an = request.POST.get("refund_account_number", "").strip()
-                aname = request.POST.get("refund_account_name", "").strip()
-                if bn:
-                    order.refund_bank_name = bn
-                if an:
-                    order.refund_account_number = an
-                if aname:
-                    order.refund_account_name = aname
-                order.refund_status = "refunded"
-                order.refund_note = request.POST.get("refund_note", "").strip()
-                order.refunded_at = timezone.now()
-                order.save()
-                messages.success(request, f"Order #{order.pk} marked as refunded.")
+    with transaction.atomic():
+        order = Order.objects.select_for_update().get(pk=order_id)
+        if not (order.status == "cancelled" and order.refund_status == "pending"):
+            messages.error(request, f"Order #{order.pk} is not eligible for a refund.")
+            return redirect("orders:admin_order_detail", order_id=order_id)
+
+        # Allow admin to override bank details
+        bn = request.POST.get("refund_bank_name", "").strip()
+        an = request.POST.get("refund_account_number", "").strip()
+        aname = request.POST.get("refund_account_name", "").strip()
+        if bn:
+            order.refund_bank_name = bn
+        if an:
+            order.refund_account_number = an
+        if aname:
+            order.refund_account_name = aname
+
+        refund_note = request.POST.get("refund_note", "").strip()
+        order.refund_status = "refunded"
+        order.refund_note = refund_note
+        order.refunded_at = timezone.now()
+        order.save()
+
+        invoice = Invoice.objects.filter(order=order).first()
+        if invoice is None:
+            credit_note = CreditNote.objects.filter(order=order).first()
+            if credit_note and credit_note.original_invoice_number:
+                number = credit_note.original_invoice_number
+                issued_at = credit_note.original_invoice_issued_at or order.refunded_at
+                if Invoice.objects.filter(number=number).exists():
+                    invoice = Invoice.objects.get(number=number)
+                else:
+                    invoice = Invoice(order=order, number=number, issued_at=issued_at)
+                    invoice.save()
             else:
-                messages.error(request, f"Order #{order.pk} is not eligible for a refund.")
+                invoice = Invoice.objects.create(order=order)
+        _ensure_invoice_pdf(invoice)
+
+        reference = request.POST.get("refund_reference", "").strip() or f"REF-{order.pk}-{order.refunded_at:%Y%m%d%H%M%S}"
+        method = request.POST.get("refund_method", "").strip() or "bank_transfer"
+        credit_note, _ = CreditNote.objects.get_or_create(
+            order=order,
+            defaults={
+                "amount": order.total,
+                "refund_reference": reference,
+                "refund_method": method,
+                "processed_by": request.user,
+                "note": refund_note,
+                "original_invoice": invoice,
+                "original_invoice_number": invoice.number,
+                "original_invoice_issued_at": invoice.issued_at,
+            },
+        )
+        if not credit_note.file:
+            try:
+                pdf = _credit_note_pdf_bytes(credit_note)
+                credit_note.file.save(
+                    f"credit_notes/order_{order.pk}_credit_note.pdf",
+                    ContentFile(pdf),
+                    save=True,
+                )
+            except Exception:
+                pass
+        messages.success(request, f"Order #{order.pk} marked as refunded and credit note {credit_note.number} issued.")
     return redirect("orders:admin_order_detail", order_id=order_id)
 
 
@@ -760,43 +810,35 @@ def download_receipt(request, order_id):
     except PaymentReceipt.DoesNotExist:
         messages.error(request, "No receipt found for this order.")
         return redirect(order_status_url(order))
-    from django.http import FileResponse
     return FileResponse(receipt.file, as_attachment=True, filename=f"receipt_order_{order.pk}")
 
 
-def download_invoice(request, order_id):
-    order = get_accessible_order(request, order_id)
-    if order.receipt and not order.receipt.is_verified:
-        messages.error(request, "Invoice is only available after payment is confirmed.")
-        return redirect(order_status_url(order))
-
-    from django.http import HttpResponse
+def _invoice_pdf_bytes(order, invoice_number, issued_at):
     from reportlab.lib.pagesizes import letter
     from reportlab.lib import colors
     from reportlab.lib.units import inch
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
-    response = HttpResponse(content_type="application/pdf")
-    response["Content-Disposition"] = f'attachment; filename="invoice_order_{order.pk}.pdf"'
-
-    doc = SimpleDocTemplate(response, pagesize=letter, rightMargin=72, leftMargin=72, topMargin=72, bottomMargin=72)
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=letter, rightMargin=72, leftMargin=72, topMargin=72, bottomMargin=72)
     styles = getSampleStyleSheet()
     elements = []
 
-    # Header
-    title_style = ParagraphStyle("CustomTitle", parent=styles["Title"], fontSize=24, textColor=colors.HexColor("#8B0000"), spaceAfter=30)
+    title_style = ParagraphStyle("CustomTitle", parent=styles["Title"], fontSize=24, textColor=colors.HexColor("#8B0000"), spaceAfter=20)
     elements.append(Paragraph("Ologunebi Signature Kitchen", title_style))
     elements.append(Paragraph("INVOICE", styles["Heading1"]))
+    elements.append(Paragraph(f"Invoice {invoice_number}", styles["Heading2"]))
     elements.append(Spacer(1, 20))
 
-    # Order info
     info_data = [
         ["Customer Name:", order.customer_name],
         ["Customer Phone:", order.customer_phone],
         ["Customer Email:", order.customer_email or "N/A"],
         ["Delivery Address:", order.customer_address],
         ["Order Date:", order.created_at.strftime("%B %d, %Y %I:%M %p")],
+        ["Invoice Number:", invoice_number],
+        ["Invoice Date:", issued_at.strftime("%B %d, %Y %I:%M %p")],
         ["Payment Status:", "PAID"],
     ]
     info_table = Table(info_data, colWidths=[2*inch, 4.5*inch])
@@ -806,13 +848,12 @@ def download_invoice(request, order_id):
         ("FONTSIZE", (0, 0), (-1, -1), 10),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
         ("TOPPADDING", (0, 0), (-1, -1), 6),
-        ("TEXTCOLOR", (0, 5), (1, 5), colors.HexColor("#155724")),
-        ("FONTNAME", (0, 5), (1, 5), "Helvetica-Bold"),
+        ("TEXTCOLOR", (0, 7), (1, 7), colors.HexColor("#155724")),
+        ("FONTNAME", (0, 7), (1, 7), "Helvetica-Bold"),
     ]))
     elements.append(info_table)
     elements.append(Spacer(1, 30))
 
-    # Items table
     elements.append(Paragraph("Order Items", styles["Heading2"]))
     elements.append(Spacer(1, 10))
 
@@ -836,7 +877,6 @@ def download_invoice(request, order_id):
     elements.append(items_table)
     elements.append(Spacer(1, 30))
 
-    # Totals
     subtotal = order.total - order.delivery_fee - order.tax
     totals_data = [
         ["Subtotal:", f"NGN{subtotal:,.2f}"],
@@ -863,13 +903,184 @@ def download_invoice(request, order_id):
     elements.append(totals_table)
     elements.append(Spacer(1, 40))
 
-    # Footer
     footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=9, textColor=colors.grey, alignment=1)
     elements.append(Paragraph("Thank you for your order with Ologunebi Signature Kitchen!", footer_style))
     elements.append(Paragraph("This invoice confirms that your payment has been received.", footer_style))
 
     doc.build(elements)
-    return response
+    return buffer.getvalue()
+
+
+def _ensure_invoice_pdf(invoice):
+    if invoice.file:
+        return
+    pdf = _invoice_pdf_bytes(invoice.order, invoice.number, invoice.issued_at)
+    invoice.file.save(f"invoices/order_{invoice.order_id}_invoice.pdf", ContentFile(pdf), save=True)
+
+
+def _ensure_invoice(order):
+    invoice = Invoice.objects.filter(order=order).first()
+    if invoice is not None:
+        _ensure_invoice_pdf(invoice)
+        return invoice
+
+    credit_note = CreditNote.objects.filter(order=order).first()
+    if credit_note and credit_note.original_invoice_number:
+        number = credit_note.original_invoice_number
+        issued_at = credit_note.original_invoice_issued_at or order.refunded_at or order.created_at
+        existing = Invoice.objects.filter(number=number).first()
+        if existing is not None:
+            invoice = existing
+        else:
+            invoice = Invoice(order=order, number=number, issued_at=issued_at)
+            invoice.save()
+    else:
+        invoice = Invoice.objects.create(order=order)
+
+    _ensure_invoice_pdf(invoice)
+    return invoice
+
+
+def _credit_note_pdf_bytes(credit_note):
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.lib.units import inch
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+    order = credit_note.order
+    original = credit_note.original_invoice
+    original_number = credit_note.original_invoice_number or (original.number if original else "Not archived")
+    original_issued_at = credit_note.original_invoice_issued_at or (original.issued_at if original else None)
+    processed_by = credit_note.processed_by
+    processed_by_name = (processed_by.get_full_name() or processed_by.username) if processed_by else "Staff"
+
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=letter, rightMargin=72, leftMargin=72, topMargin=72, bottomMargin=72)
+    styles = getSampleStyleSheet()
+    elements = []
+
+    title_style = ParagraphStyle("CustomTitle", parent=styles["Title"], fontSize=24, textColor=colors.HexColor("#8B0000"), spaceAfter=20)
+    elements.append(Paragraph("Ologunebi Signature Kitchen", title_style))
+    elements.append(Paragraph("CREDIT NOTE", styles["Heading1"]))
+    elements.append(Paragraph(f"Credit Note {credit_note.number}", styles["Heading2"]))
+    elements.append(Spacer(1, 20))
+
+    normal_style = ParagraphStyle("NormalSmall", parent=styles["Normal"], fontSize=9)
+    info_data = [
+        ["Credit Note Number:", credit_note.number],
+        ["Issue Date:", credit_note.issued_at.strftime("%B %d, %Y %I:%M %p")],
+        ["Original Invoice:", original_number],
+        ["Original Invoice Date:", original_issued_at.strftime("%B %d, %Y %I:%M %p") if original_issued_at else "Not archived"],
+        ["Order:", f"#{order.pk}"],
+        ["Order Date:", order.created_at.strftime("%B %d, %Y %I:%M %p")],
+        ["Customer Name:", order.customer_name],
+        ["Customer Phone:", order.customer_phone],
+        ["Customer Email:", order.customer_email or "N/A"],
+        ["Delivery Address:", Paragraph(order.customer_address, normal_style)],
+        ["Refund Reference:", credit_note.refund_reference or "N/A"],
+        ["Refund Method:", credit_note.get_refund_method_display()],
+        ["Refund Processed By:", processed_by_name],
+        ["Credit Note Amount:", f"NGN{credit_note.amount:,.2f}"],
+        ["Refund Bank:", order.refund_bank_name or "Not provided"],
+        ["Account Name:", order.refund_account_name or "Not provided"],
+        ["Account Number:", order.refund_account_masked or "Not provided"],
+    ]
+    info_table = Table(info_data, colWidths=[2.2*inch, 4.3*inch])
+    info_table.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+        ("FONTNAME", (1, 0), (1, -1), "Helvetica"),
+        ("FONTSIZE", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]))
+    elements.append(info_table)
+    elements.append(Spacer(1, 20))
+
+    if credit_note.note:
+        elements.append(Paragraph(f"<strong>Refund Note:</strong> {credit_note.note}", styles["Normal"]))
+        elements.append(Spacer(1, 10))
+
+    elements.append(Paragraph("Order Items", styles["Heading2"]))
+    elements.append(Spacer(1, 10))
+
+    item_data = [["Item", "Qty", "Price (NGN)", "Subtotal (NGN)"]]
+    for item in order.items.all():
+        item_data.append([item.menu_item.name, str(item.quantity), f"{item.price:,.2f}", f"{item.subtotal:,.2f}"])
+
+    items_table = Table(item_data, colWidths=[3*inch, 1*inch, 1.5*inch, 1.5*inch])
+    items_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B0000")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 10),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8f9fa")]),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#ddd")),
+        ("ALIGN", (1, 0), (-1, -1), "CENTER"),
+        ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(items_table)
+    elements.append(Spacer(1, 30))
+
+    balance = order.total - credit_note.amount
+    if balance < 0:
+        balance = order.total - order.total
+    totals_data = [
+        ["Order Total:", f"NGN{order.total:,.2f}"],
+        ["Credit Note Amount:", f"-NGN{credit_note.amount:,.2f}"],
+        ["Balance After Refund:", f"NGN{balance:,.2f}"],
+    ]
+    totals_table = Table(totals_data, colWidths=[4.5*inch, 2*inch])
+    totals_table.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica"),
+        ("FONTNAME", (1, 0), (1, -1), "Helvetica-Bold"),
+        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+        ("FONTSIZE", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("LINEABOVE", (0, -1), (-1, -1), 1, colors.HexColor("#8B0000")),
+        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+        ("TEXTCOLOR", (0, -1), (-1, -1), colors.HexColor("#155724")),
+        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#e7f3ff")),
+    ]))
+    elements.append(totals_table)
+    elements.append(Spacer(1, 40))
+
+    footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=9, textColor=colors.grey, alignment=1)
+    elements.append(Paragraph("Thank you for your order with Ologunebi Signature Kitchen!", footer_style))
+    elements.append(Paragraph("This credit note reduces the amount payable on the original invoice. It is not an invoice.", footer_style))
+
+    doc.build(elements)
+    return buffer.getvalue()
+
+
+def download_invoice(request, order_id):
+    order = get_accessible_order(request, order_id)
+    try:
+        receipt = order.receipt
+    except PaymentReceipt.DoesNotExist:
+        receipt = None
+    if receipt is None or not receipt.is_verified:
+        messages.error(request, "Invoice is only available after payment is confirmed.")
+        return redirect(order_status_url(order))
+
+    invoice = _ensure_invoice(order)
+    return FileResponse(invoice.file.open("rb"), as_attachment=True, filename=f"{invoice.number}.pdf")
+
+
+def download_credit_note(request, order_id):
+    order = get_accessible_order(request, order_id)
+    credit_note = CreditNote.objects.filter(order=order).first()
+    if credit_note is None:
+        messages.error(request, "No credit note has been issued for this order.")
+        return redirect(order_status_url(order))
+    if not credit_note.file:
+        pdf = _credit_note_pdf_bytes(credit_note)
+        credit_note.file.save(f"credit_notes/order_{order.pk}_credit_note.pdf", ContentFile(pdf), save=True)
+    return FileResponse(credit_note.file.open("rb"), as_attachment=True, filename=f"{credit_note.number}.pdf")
 
 
 # ==================== ADMIN VIEWS ====================
@@ -901,10 +1112,50 @@ def admin_dashboard(request):
 @staff_member_required
 def admin_orders(request):
     orders = Order.objects.all().order_by("-created_at")
+    query = request.GET.get("q", "").strip()
+    status_filter = request.GET.get("status", "").strip()
+    refund_filter = request.GET.get("refund", "").strip()
+
+    if query:
+        normalized_query = query.removeprefix("#").strip()
+        is_order_query = query.startswith("#") or normalized_query.lower().startswith("order ")
+        if normalized_query.lower().startswith("order "):
+            normalized_query = normalized_query[6:].strip()
+        if normalized_query.isdigit():
+            if is_order_query:
+                orders = orders.filter(pk=int(normalized_query))
+            else:
+                orders = orders.filter(
+                    Q(pk=int(normalized_query)) | Q(customer_phone__icontains=query)
+                )
+        else:
+            orders = orders.filter(
+                Q(customer_name__icontains=query) | Q(customer_phone__icontains=query)
+            )
+
+    if status_filter in dict(Order.STATUS_CHOICES):
+        orders = orders.filter(status=status_filter)
+
+    if refund_filter in dict(Order.REFUND_CHOICES):
+        orders = orders.filter(refund_status=refund_filter)
+
     paginator = Paginator(orders, 20)
     page_number = request.GET.get("page")
     page_obj = paginator.get_page(page_number)
-    return render(request, "orders/admin_orders.html", {"orders": page_obj})
+
+    params = request.GET.copy()
+    params.pop("page", None)
+    query_string = params.urlencode()
+
+    return render(request, "orders/admin_orders.html", {
+        "orders": page_obj,
+        "query": query,
+        "status_filter": status_filter,
+        "refund_filter": refund_filter,
+        "status_choices": Order.STATUS_CHOICES,
+        "refund_choices": Order.REFUND_CHOICES,
+        "query_string": query_string,
+    })
 
 
 @staff_member_required
@@ -966,12 +1217,16 @@ def admin_order_detail(request, order_id):
         return redirect("orders:admin_order_detail", order_id=order.pk)
 
     order_messages = order.messages.all()
+    credit_note = CreditNote.objects.filter(order=order).first()
 
     context = {
         "order": order,
         "receipt": receipt,
         "status_choices": Order.STATUS_CHOICES,
         "order_messages": order_messages,
+        "credit_note": credit_note,
+        "refund_method_choices": CreditNote.REFUND_METHOD_CHOICES,
+        "selected_refund_method": credit_note.refund_method if credit_note else "bank_transfer",
     }
     return render(request, "orders/admin_order_detail.html", context)
 

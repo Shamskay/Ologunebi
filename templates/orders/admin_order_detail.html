@@ -79,6 +79,9 @@
             <a href="{{ receipt.file.url }}" target="_blank" class="btn btn-primary" style="padding:0.6rem 1.2rem;font-size:0.9rem;">View Receipt</a>
             {% if receipt.is_verified %}
             <a href="{% url 'orders:download_invoice' order.pk %}" class="btn btn-outline" style="padding:0.6rem 1.2rem;font-size:0.9rem;margin-left:0.5rem;">Download Invoice (Paid)</a>
+            {% if credit_note %}
+            <a href="{% url 'orders:download_credit_note' order.pk %}" class="btn btn-outline" style="padding:0.6rem 1.2rem;font-size:0.9rem;margin-left:0.5rem;">Download Credit Note</a>
+            {% endif %}
             <a href="{% url 'orders:download_receipt' order.pk %}" class="btn btn-outline" style="padding:0.6rem 1.2rem;font-size:0.9rem;margin-left:0.5rem;">Download Receipt File</a>
             {% else %}
             <a href="{% url 'orders:download_receipt' order.pk %}" class="btn btn-outline" style="padding:0.6rem 1.2rem;font-size:0.9rem;margin-left:0.5rem;">Download Receipt File</a>
@@ -167,6 +170,19 @@
             <p style="margin:0.5rem 0 0 0;font-size:0.85rem;color:var(--muted);">Refund Amount: ₦{{ order.total|floatformat:2|intcomma }}</p>
         </div>
         {% endif %}
+        {% if credit_note %}
+        <div style="background:var(--white);border:1px solid var(--border);padding:1rem;border-radius:var(--radius);margin-bottom:1rem;">
+            <h4 style="color:var(--primary);margin:0 0 0.5rem 0;font-size:0.95rem;">Credit Note {{ credit_note.number }}</h4>
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Issued:</strong> {{ credit_note.issued_at|date:"M d, Y h:i A" }}</p>
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Amount:</strong> NGN{{ credit_note.amount|floatformat:2|intcomma }}</p>
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Reference:</strong> {{ credit_note.refund_reference|default:"N/A" }}</p>
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Method:</strong> {{ credit_note.get_refund_method_display }}</p>
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Processed by:</strong> {{ credit_note.processed_by.get_full_name|default:credit_note.processed_by.username|default:"Staff" }}</p>
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Original invoice:</strong> {{ credit_note.original_invoice_number|default:"Not archived" }}</p>
+            {% if credit_note.note %}<p style="margin:0 0 0.5rem 0;font-size:0.9rem;"><strong>Note:</strong> {{ credit_note.note }}</p>{% endif %}
+            <a href="{% url 'orders:download_credit_note' order.pk %}" class="btn btn-primary" style="padding:0.6rem 1.2rem;font-size:0.9rem;">Download Credit Note</a>
+        </div>
+        {% endif %}
         {% if order.refund_eligible %}
         <form method="post" action="{% url 'orders:admin_mark_refunded' order.pk %}">
             {% csrf_token %}
@@ -174,6 +190,14 @@
             <input type="text" name="refund_bank_name" value="{{ order.refund_bank_name }}" placeholder="Bank Name" class="form-control" style="margin-bottom:0.5rem;">
             <input type="text" name="refund_account_number" value="{{ order.refund_account_number }}" placeholder="Account Number" class="form-control" style="margin-bottom:0.5rem;">
             <input type="text" name="refund_account_name" value="{{ order.refund_account_name }}" placeholder="Account Name" class="form-control" style="margin-bottom:0.75rem;">
+            <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Refund Reference (optional):</label>
+            <input type="text" name="refund_reference" value="{{ credit_note.refund_reference|default:'' }}" placeholder="e.g. REF-2027-0001" class="form-control" style="margin-bottom:0.5rem;">
+            <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Refund Method:</label>
+            <select name="refund_method" class="form-control" style="margin-bottom:0.75rem;">
+                {% for value, label in refund_method_choices %}
+                <option value="{{ value }}" {% if selected_refund_method == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
             <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Refund Note (optional):</label>
             <textarea name="refund_note" class="form-control" rows="2" style="margin-bottom:1rem;" placeholder="e.g. Refunded ₦X to customer's bank account">{{ order.refund_note }}</textarea>
             <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;">Mark as Refunded</button>

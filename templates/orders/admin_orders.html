@@ -12,6 +12,26 @@
 
     <a href="{% url 'orders:admin_dashboard' %}" class="btn btn-secondary" style="margin-bottom:1.5rem;display:inline-block;">Back to Dashboard</a>
 
+    <form method="get" style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:1rem;">
+        <input type="text" name="q" value="{{ query }}" placeholder="Search order #, name, or phone" class="form-control" style="max-width:280px;">
+        <select name="status" class="form-control" style="max-width:220px;">
+            <option value="">All statuses</option>
+            {% for value, label in status_choices %}
+            <option value="{{ value }}" {% if status_filter == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <select name="refund" class="form-control" style="max-width:220px;">
+            <option value="">All refunds</option>
+            {% for value, label in refund_choices %}
+            <option value="{{ value }}" {% if refund_filter == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-primary" style="padding:0.6rem 1.2rem;">Search</button>
+        {% if query or status_filter or refund_filter %}
+        <a href="{% url 'orders:admin_orders' %}" class="btn btn-outline" style="padding:0.6rem 1.2rem;">Clear</a>
+        {% endif %}
+    </form>
+
     <div class="form-section">
     <div class="table-responsive">
     <table style="width:100%;border-collapse:collapse;">
@@ -53,11 +73,11 @@
 
     <div class="pagination" style="display:flex;justify-content:center;gap:0.5rem;">
         {% if orders.has_previous %}
-        <a href="?page={{ orders.previous_page_number }}" class="btn btn-outline" style="padding:0.4rem 0.9rem;">Previous</a>
+        <a href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ orders.previous_page_number }}" class="btn btn-outline" style="padding:0.4rem 0.9rem;">Previous</a>
         {% endif %}
         <span style="padding:0.4rem 0.9rem;">Page {{ orders.number }} of {{ orders.paginator.num_pages }}</span>
         {% if orders.has_next %}
-        <a href="?page={{ orders.next_page_number }}" class="btn btn-outline" style="padding:0.4rem 0.9rem;">Next</a>
+        <a href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ orders.next_page_number }}" class="btn btn-outline" style="padding:0.4rem 0.9rem;">Next</a>
         {% endif %}
     </div>
 </div>

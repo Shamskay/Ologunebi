@@ -24,6 +24,7 @@ urlpatterns = [
     path("order/<int:order_id>/submit-refund-details/", views.submit_refund_details, name="submit_refund_details"),
     path("order/<int:order_id>/download-receipt/", views.download_receipt, name="download_receipt"),
     path("order/<int:order_id>/download-invoice/", views.download_invoice, name="download_invoice"),
+    path("order/<int:order_id>/download-credit-note/", views.download_credit_note, name="download_credit_note"),
     path("addresses/", views.manage_addresses, name="manage_addresses"),
     path("admin-dashboard/", views.admin_dashboard, name="admin_dashboard"),
     path("admin-orders/", views.admin_orders, name="admin_orders"),

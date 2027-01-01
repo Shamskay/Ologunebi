@@ -6,7 +6,9 @@ from decimal import Decimal
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, Review
+from django.utils import timezone
+
+from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, Review, Invoice, CreditNote
 from .views import make_order_token
 
 
@@ -341,6 +343,238 @@ class RefundCancelTests(TestCase):
         self.assertEqual(order.refund_note, "Refunded via transfer")
 
 
+class RefundDocumentTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="owner", password="ownerpass123")
+        self.staff = User.objects.create_user(username="staff", password="staffpass123", is_staff=True)
+        self.category = Category.objects.create(name="Meals", slug="meals-docs")
+        self.item = MenuItem.objects.create(
+            category=self.category,
+            name="Jollof Rice",
+            slug="jollof-rice-docs",
+            price=Decimal("2000.00"),
+        )
+        self.order = Order.objects.create(
+            customer_name="John Doe",
+            customer_phone="08012345678",
+            customer_email="john@example.com",
+            customer_address="123 Test St",
+            user=self.owner,
+            status="cancelled",
+            refund_status="pending",
+            total=Decimal("3500.00"),
+        )
+        OrderItem.objects.create(order=self.order, menu_item=self.item, quantity=1, price=self.item.price)
+        PaymentReceipt.objects.create(
+            order=self.order,
+            file=SimpleUploadedFile("receipt.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            is_verified=True,
+        )
+
+    def mark_refunded(self, **overrides):
+        data = {
+            "refund_note": "Refunded via transfer",
+            "refund_reference": "REF-123",
+            "refund_method": "bank_transfer",
+            "refund_bank_name": "Test Bank",
+            "refund_account_number": "1234567890",
+            "refund_account_name": "John Doe",
+        }
+        data.update(overrides)
+        self.client.login(username="staff", password="staffpass123")
+        return self.client.post(reverse("orders:admin_mark_refunded", args=[self.order.pk]), data)
+
+    def test_admin_mark_refunded_issues_invoice_and_credit_note(self):
+        response = self.mark_refunded()
+        self.assertEqual(response.status_code, 302)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.refund_status, "refunded")
+        self.assertIsNotNone(self.order.refunded_at)
+
+        invoice = Invoice.objects.get(order=self.order)
+        credit_note = CreditNote.objects.get(order=self.order)
+        self.assertTrue(invoice.number.startswith("INV-"))
+        self.assertEqual(credit_note.original_invoice, invoice)
+        self.assertEqual(credit_note.original_invoice_number, invoice.number)
+        self.assertEqual(credit_note.amount, self.order.total)
+        self.assertEqual(credit_note.refund_reference, "REF-123")
+        self.assertEqual(credit_note.refund_method, "bank_transfer")
+        self.assertEqual(credit_note.processed_by, self.staff)
+        self.assertEqual(credit_note.note, "Refunded via transfer")
+        self.assertTrue(invoice.file.name)
+        self.assertTrue(credit_note.file.name)
+
+    def test_credit_note_download_requires_token_and_returns_pdf(self):
+        self.mark_refunded()
+        credit_note = CreditNote.objects.get(order=self.order)
+        url = reverse("orders:download_credit_note", args=[self.order.pk])
+        self.client.logout()
+
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+        token = make_order_token(self.order)
+        with patch("reportlab.pdfbase.ttfonts.TTFont", side_effect=AssertionError("TTFont used")):
+            response = self.client.get(f"{url}?{urlencode({'token': token})}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertTrue(b"".join(response.streaming_content).startswith(b"%PDF"))
+        self.assertIn(credit_note.number, response["Content-Disposition"])
+
+    def test_original_invoice_remains_unchanged_after_refund(self):
+        self.client.login(username="owner", password="ownerpass123")
+        invoice_url = reverse("orders:download_invoice", args=[self.order.pk])
+        response = self.client.get(invoice_url)
+        self.assertEqual(response.status_code, 200)
+
+        invoice = Invoice.objects.get(order=self.order)
+        issued_at = invoice.issued_at
+        before = invoice.file.open("rb").read()
+
+        self.client.logout()
+        self.mark_refunded()
+
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.issued_at, issued_at)
+        self.assertEqual(invoice.file.open("rb").read(), before)
+
+    def test_credit_note_download_generates_pdf_for_legacy_metadata(self):
+        legacy_order = Order.objects.create(
+            customer_name="Legacy Customer",
+            customer_phone="08098765432",
+            customer_email="legacy@example.com",
+            customer_address="456 Old St",
+            status="cancelled",
+            refund_status="refunded",
+            total=Decimal("1500.00"),
+            refund_note="Legacy refund",
+        )
+        credit_note = CreditNote.objects.create(
+            order=legacy_order,
+            number="CN-LEGACY-TEST",
+            issued_at=timezone.now(),
+            amount=legacy_order.total,
+            refund_reference="LEGACY-REF-1",
+            refund_method="legacy",
+            processed_by=None,
+            note="Legacy refund",
+            original_invoice=None,
+            original_invoice_number="LEGACY-INV-1",
+            original_invoice_issued_at=None,
+        )
+        token = make_order_token(legacy_order)
+        response = self.client.get(
+            f"{reverse('orders:download_credit_note', args=[legacy_order.pk])}?{urlencode({'token': token})}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(b"".join(response.streaming_content).startswith(b"%PDF"))
+        credit_note.refresh_from_db()
+        self.assertTrue(credit_note.file.name)
+
+    def test_non_staff_cannot_mark_refunded(self):
+        self.client.login(username="owner", password="ownerpass123")
+        response = self.client.post(reverse("orders:admin_mark_refunded", args=[self.order.pk]), {
+            "refund_note": "Nope",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.refund_status, "pending")
+        self.assertFalse(CreditNote.objects.filter(order=self.order).exists())
+
+    def test_customer_order_status_shows_credit_note(self):
+        self.mark_refunded()
+        credit_note = CreditNote.objects.get(order=self.order)
+        token = make_order_token(self.order)
+        self.client.logout()
+        response = self.client.get(
+            f"{reverse('orders:order_status', args=[self.order.pk])}?{urlencode({'token': token})}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, credit_note.number)
+        self.assertContains(response, "Download Credit Note")
+
+    def test_admin_order_detail_shows_credit_note(self):
+        self.mark_refunded()
+        credit_note = CreditNote.objects.get(order=self.order)
+        self.client.login(username="staff", password="staffpass123")
+        response = self.client.get(reverse("orders:admin_order_detail", args=[self.order.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, credit_note.number)
+        self.assertContains(response, "Download Credit Note")
+
+    def test_admin_order_detail_shows_refund_form_fields(self):
+        self.client.login(username="staff", password="staffpass123")
+        response = self.client.get(reverse("orders:admin_order_detail", args=[self.order.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Refund Reference")
+        self.assertContains(response, "Refund Method")
+
+    def test_second_mark_refunded_does_not_duplicate_credit_note(self):
+        self.mark_refunded()
+        count_before = CreditNote.objects.filter(order=self.order).count()
+        self.mark_refunded()
+        self.assertEqual(CreditNote.objects.filter(order=self.order).count(), count_before)
+
+
+class AdminOrderSearchTests(TestCase):
+    def setUp(self):
+        self.staff = User.objects.create_user(username="admin", password="adminpass123", is_staff=True)
+        self.category = Category.objects.create(name="Meals", slug="meals-search")
+        self.item = MenuItem.objects.create(
+            category=self.category,
+            name="Jollof Rice",
+            slug="jollof-rice-search",
+            price=Decimal("2000.00"),
+        )
+
+    def make_order(self, name, phone, status="pending", refund_status="none"):
+        return Order.objects.create(
+            customer_name=name,
+            customer_phone=phone,
+            customer_email="",
+            customer_address="123 Test St",
+            status=status,
+            refund_status=refund_status,
+            total=Decimal("2000.00"),
+        )
+
+    def test_search_by_order_number(self):
+        order = self.make_order("John Doe", "08011112222")
+        self.client.login(username="admin", password="adminpass123")
+        response = self.client.get(reverse("orders:admin_orders"), {"q": f"#{order.pk}"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f"#{order.pk}")
+        self.assertContains(response, "John Doe")
+
+    def test_search_by_name_and_phone(self):
+        self.make_order("Jane Smith", "08033334444")
+        self.make_order("John Doe", "08055556666")
+        self.client.login(username="admin", password="adminpass123")
+
+        response = self.client.get(reverse("orders:admin_orders"), {"q": "Jane"})
+        self.assertContains(response, "Jane Smith")
+        self.assertNotContains(response, "John Doe")
+
+        response = self.client.get(reverse("orders:admin_orders"), {"q": "08033334444"})
+        self.assertContains(response, "Jane Smith")
+        self.assertNotContains(response, "John Doe")
+
+    def test_filter_by_refund_pending(self):
+        self.make_order("Pending Refund Customer", "08077778888", status="cancelled", refund_status="pending")
+        self.make_order("Refunded Customer", "08099990000", status="cancelled", refund_status="refunded")
+        self.client.login(username="admin", password="adminpass123")
+        response = self.client.get(reverse("orders:admin_orders"), {"refund": "pending"})
+        self.assertContains(response, "Pending Refund Customer")
+        self.assertNotContains(response, "Refunded Customer")
+
+    def test_filter_by_status(self):
+        self.make_order("Cancelled Customer", "08012345678", status="cancelled")
+        self.make_order("Delivered Customer", "08087654321", status="delivered")
+        self.client.login(username="admin", password="adminpass123")
+        response = self.client.get(reverse("orders:admin_orders"), {"status": "cancelled"})
+        self.assertContains(response, "Cancelled Customer")
+        self.assertNotContains(response, "Delivered Customer")
+
+
 class OrderAccessTests(TestCase):
     def setUp(self):
         self.owner = User.objects.create_user(username="owner", password="ownerpass123")
@@ -478,7 +712,7 @@ class OrderAccessTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/pdf")
-        self.assertTrue(response.content.startswith(b"%PDF"))
+        self.assertTrue(b"".join(response.streaming_content).startswith(b"%PDF"))
 
     def test_download_receipt_requires_token(self):
         order = self.make_order()

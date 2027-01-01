@@ -59,7 +59,7 @@
     <script>
         function requestRefundViaWhatsApp() {
             var phone = "2347030084980";
-            var message = "Hello Ologunebi Signature Kitchen,%0A%0AI would like to request a refund for Order #{{ order.pk }}.%0A%0APlease find my payment receipt screenshot and cancellation confirmation attached.%0A%0AMy bank details:%0A- Bank Name: [Your Bank]%0A- Account Number: [Your Account Number]%0A- Account Name: [Name on Account]%0A%0APlease verify and process my refund. Thank you.";
+            var message = "Hello Ologunebi Signature Kitchen,%0AI would like to request a refund for Order #{{ order.pk }}.%0APlease find my payment receipt screenshot and cancellation confirmation attached.%0AMy bank details:%0A- Bank Name: [Your Bank]%0A- Account Number: [Your Account Number]%0A- Account Name: [Name on Account]%0APlease verify and process my refund. Thank you.";
             var url = "https://wa.me/" + phone + "?text=" + encodeURIComponent(message);
             var a = document.createElement("a");
             a.href = url;
@@ -145,6 +145,25 @@
         <p style="font-size:0.85rem;color:var(--muted);margin-top:0.3rem;">Accepted formats: JPG, PNG, PDF</p>
         <button type="submit" class="btn btn-primary" style="margin-top:0.5rem;">Upload Receipt</button>
     </form>
+    {% endif %}
+
+    {% if credit_note %}
+    <div class="form-section" style="margin-bottom:2rem;">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Refund Credit Note</h3>
+        <p>Credit note <strong>{{ credit_note.number }}</strong> issued on {{ credit_note.issued_at|date:"M d, Y h:i A" }} for <strong>NGN{{ credit_note.amount|floatformat:2|intcomma }}</strong>.</p>
+        {% if credit_note.original_invoice_number %}
+        <p style="margin:0 0 0.5rem 0;font-size:0.9rem;color:var(--muted);">Original invoice: {{ credit_note.original_invoice_number }}</p>
+        {% endif %}
+        {% if credit_note.refund_reference %}
+        <p style="margin:0 0 0.5rem 0;font-size:0.9rem;color:var(--muted);">Refund reference: {{ credit_note.refund_reference }}</p>
+        {% endif %}
+        <p style="margin:0 0 1rem 0;font-size:0.9rem;color:var(--muted);">Method: {{ credit_note.get_refund_method_display }}</p>
+        <a href="{% url 'orders:download_credit_note' order.pk %}?token={{ order.access_token|urlencode }}" class="btn btn-primary" style="padding:0.7rem 1.5rem;">Download Credit Note</a>
+    </div>
+    {% elif order.refund_status == "refunded" %}
+    <div style="background:var(--warning-bg, #fff3cd);border:1px solid #ffeeba;padding:1rem;border-radius:var(--radius);color:#856404;margin-bottom:2rem;">
+        <p style="margin:0;">Your refund has been processed. A credit note will be available shortly.</p>
+    </div>
     {% endif %}
 
     {% if order_messages %}

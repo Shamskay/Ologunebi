@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, OrderMessage, Address, Review
+from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, OrderMessage, Address, Review, Invoice, CreditNote
 
 
 @admin.register(Category)
@@ -47,6 +47,30 @@ class OrderItemAdmin(admin.ModelAdmin):
 class PaymentReceiptAdmin(admin.ModelAdmin):
     list_display = ("order", "uploaded_at", "is_verified")
     list_filter = ("is_verified",)
+
+
+@admin.register(Invoice)
+class InvoiceAdmin(admin.ModelAdmin):
+    list_display = ("order", "number", "issued_at")
+    readonly_fields = ("number", "issued_at", "file")
+    search_fields = ("number", "order__customer_name")
+
+
+@admin.register(CreditNote)
+class CreditNoteAdmin(admin.ModelAdmin):
+    list_display = ("order", "number", "amount", "refund_reference", "refund_method", "issued_at")
+    list_filter = ("refund_method",)
+    search_fields = ("number", "refund_reference", "order__customer_name")
+    readonly_fields = (
+        "number",
+        "issued_at",
+        "amount",
+        "original_invoice",
+        "original_invoice_number",
+        "original_invoice_issued_at",
+        "processed_by",
+        "file",
+    )
 
 
 @admin.register(PaymentSettings)
