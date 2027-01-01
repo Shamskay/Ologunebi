@@ -53,11 +53,21 @@
     </footer>
 
     <a href="https://wa.me/2347030084980?text=Hello%20Ologunebi%20Signature%20Kitchen%2C%20I%20would%20like%20to%20place%20an%20order." target="_blank" class="whatsapp-float" aria-label="Chat on WhatsApp">
-        <svg viewBox="0 0 24 24">
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m-1 15.84c-3.21 0-6.08-1.79-7.66-4.43-1.13-1.92-1.39-4.39-.67-6.53.62-1.84 2.2-2.95 4.08-3.08 1.48-.1 3.04.43 4.04 1.46 1.19 1.23 1.45 2.94.99 4.59-.34 1.25-1.19 2.27-2.37 2.53-.48.1-.99.13-1.48.12-.66-.01-1.3-.13-1.94-.37-1.82-.72-3.25-2.16-3.86-3.84-.52-1.47-.29-3.09.47-4.49 1.29-2.32 3.77-3.52 6.22-2.73 2.44.78 3.88 2.72 3.59 5.15-.28 2.34-1.77 4.31-3.96 4.56-.54.06-1.08.1-1.62.11"/>
+        <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.703.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 005.031 1.378 9.863 9.863 0 004.985-1.352 9.92 9.92 0 005.22-8.714 9.86 9.86 0 00-2.57-6.572 9.86 9.86 0 00-6.572-2.57 9.86 9.86 0 00-8.714 5.22 9.863 9.863 0 00-1.352 4.985 9.87 9.87 0 001.378 5.031l-.004.004-.912 3.33 3.414-.895z"/>
         </svg>
         <span>Chat on WhatsApp</span>
     </a>
+
+    <div id="confirm-modal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.5);align-items:center;justify-content:center;">
+        <div style="background:#fff;border-radius:8px;padding:1.5rem;max-width:400px;width:90%;box-shadow:0 10px 40px rgba(0,0,0,0.3);">
+            <p id="confirm-modal-msg" style="margin:0 0 1.25rem 0;font-size:1rem;color:#333;"></p>
+            <div style="display:flex;gap:0.75rem;justify-content:flex-end;">
+                <button id="confirm-modal-no" type="button" style="padding:0.6rem 1.2rem;border:1px solid #ccc;background:#fff;border-radius:6px;cursor:pointer;">Cancel</button>
+                <button id="confirm-modal-yes" type="button" style="padding:0.6rem 1.2rem;border:none;background:#c0392b;color:#fff;border-radius:6px;cursor:pointer;">Confirm</button>
+            </div>
+        </div>
+    </div>
 
     <script>
         document.addEventListener('DOMContentLoaded', function() {
@@ -70,6 +80,40 @@
                         msg.remove();
                     }, 500);
                 }, 4000);
+            });
+
+            // Confirm modal logic
+            var modal = document.getElementById('confirm-modal');
+            var msgEl = document.getElementById('confirm-modal-msg');
+            var yesBtn = document.getElementById('confirm-modal-yes');
+            var noBtn = document.getElementById('confirm-modal-no');
+            var pendingForm = null;
+
+            window.showConfirmModal = function(message, form) {
+                msgEl.textContent = message;
+                modal.style.display = 'flex';
+                pendingForm = form;
+                return false;
+            };
+
+            yesBtn.addEventListener('click', function() {
+                modal.style.display = 'none';
+                if (pendingForm) {
+                    pendingForm.submit();
+                    pendingForm = null;
+                }
+            });
+
+            noBtn.addEventListener('click', function() {
+                modal.style.display = 'none';
+                pendingForm = null;
+            });
+
+            modal.addEventListener('click', function(e) {
+                if (e.target === modal) {
+                    modal.style.display = 'none';
+                    pendingForm = null;
+                }
             });
         });
     </script>

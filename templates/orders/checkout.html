@@ -67,15 +67,15 @@
                 <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Order Summary</label>
                 <ul style="list-style:none;margin:0;padding:0;">
                     {% for entry in cart_items %}
-                    <li style="margin-bottom:0.5rem;display:flex;justify-content:space-between;color:var(--charcoal);">{{ entry.item.name }} x {{ entry.quantity }} <span style="font-weight:700;">₦{{ entry.subtotal|intcomma }}</span></li>
+                    <li style="margin-bottom:0.5rem;display:flex;justify-content:space-between;color:var(--charcoal);">{{ entry.item.name }} x {{ entry.quantity }} <span style="font-weight:700;">₦{{ entry.subtotal|floatformat:2|intcomma }}</span></li>
                     {% endfor %}
                     {% if delivery_fee > 0 %}
-                    <li style="margin-bottom:0.5rem;display:flex;justify-content:space-between;color:var(--muted);">Delivery Fee <span style="font-weight:600;">₦{{ delivery_fee|intcomma }}</span></li>
+                    <li style="margin-bottom:0.5rem;display:flex;justify-content:space-between;color:var(--muted);">Delivery Fee <span style="font-weight:600;">₦{{ delivery_fee|floatformat:2|intcomma }}</span></li>
                     {% endif %}
                     {% if tax > 0 %}
-                    <li style="margin-bottom:0.5rem;display:flex;justify-content:space-between;color:var(--muted);">Tax <span style="font-weight:600;">₦{{ tax|intcomma }}</span></li>
+                    <li style="margin-bottom:0.5rem;display:flex;justify-content:space-between;color:var(--muted);">Tax <span style="font-weight:600;">₦{{ tax|floatformat:2|intcomma }}</span></li>
                     {% endif %}
-                    <li style="margin-top:0.75rem;font-weight:800;padding-top:0.75rem;border-top:1px solid var(--border);display:flex;justify-content:space-between;color:var(--primary);">Grand Total <span>₦{{ grand_total|intcomma }}</span></li>
+                    <li style="margin-top:0.75rem;font-weight:800;padding-top:0.75rem;border-top:1px solid var(--border);display:flex;justify-content:space-between;color:var(--primary);">Grand Total <span>₦{{ grand_total|floatformat:2|intcomma }}</span></li>
                 </ul>
                 <p style="font-size:0.85rem;color:var(--muted);margin-top:0.5rem;">Grand total includes items, delivery fee, and tax.</p>
             </div>

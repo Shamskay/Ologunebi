@@ -28,7 +28,7 @@
                         {{ order.get_status_display }}
                     </span>
                 </p>
-                <p style="margin-bottom:0.75rem;"><strong style="color:var(--charcoal);">Total:</strong> ₦{{ order.total|intcomma }}</p>
+                <p style="margin-bottom:0.75rem;"><strong style="color:var(--charcoal);">Total:</strong> ₦{{ order.total|floatformat:2|intcomma }}</p>
                 <p style="margin-bottom:0.75rem;"><strong style="color:var(--charcoal);">Placed:</strong> {{ order.created_at|date:"M d, Y h:i A" }}</p>
                 {% if order.scheduled_for %}
                 <p style="margin-bottom:0.75rem;"><strong style="color:var(--charcoal);">Scheduled Delivery:</strong> {{ order.scheduled_for|date:"M d, Y h:i A" }}</p>
@@ -55,19 +55,19 @@
                 <tr style="border-bottom:1px solid var(--border);">
                     <td style="padding:1rem;">{{ item.menu_item.name }}</td>
                     <td style="padding:1rem;text-align:center;">{{ item.quantity }}</td>
-                    <td style="padding:1rem;text-align:right;">₦{{ item.price|intcomma }}</td>
-                    <td style="padding:1rem;text-align:right; font-weight:bold;">₦{{ item.subtotal|intcomma }}</td>
+                    <td style="padding:1rem;text-align:right;">₦{{ item.price|floatformat:2|intcomma }}</td>
+                    <td style="padding:1rem;text-align:right; font-weight:bold;">₦{{ item.subtotal|floatformat:2|intcomma }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
         </div>
-        <div style="display:flex;justify-content:flex-end;font-weight:800;font-size:1.2rem;margin-top:1rem;color:var(--primary);">Total: ₦{{ order.total|intcomma }}</div>
+        <div style="display:flex;justify-content:flex-end;font-weight:800;font-size:1.2rem;margin-top:1rem;color:var(--primary);">Total: ₦{{ order.total|floatformat:2|intcomma }}</div>
         {% if order.delivery_fee > 0 or order.tax > 0 %}
         <div style="display:flex;justify-content:flex-end;font-size:0.95rem;color:var(--muted);margin-top:0.5rem;">
-            <span style="margin-right:1.5rem;">Items: ₦{{ order.items_total|intcomma }}</span>
-            {% if order.delivery_fee > 0 %}<span style="margin-right:1.5rem;">Delivery: ₦{{ order.delivery_fee|intcomma }}</span>{% endif %}
-            {% if order.tax > 0 %}<span>Tax: ₦{{ order.tax|intcomma }}</span>{% endif %}
+            <span style="margin-right:1.5rem;">Items: ₦{{ order.items_total|floatformat:2|intcomma }}</span>
+            {% if order.delivery_fee > 0 %}<span style="margin-right:1.5rem;">Delivery: ₦{{ order.delivery_fee|floatformat:2|intcomma }}</span>{% endif %}
+            {% if order.tax > 0 %}<span>Tax: ₦{{ order.tax|floatformat:2|intcomma }}</span>{% endif %}
         </div>
         {% endif %}
     </div>
@@ -147,12 +147,45 @@
 
     {% if order.status != "delivered" and order.status != "cancelled" %}
     <div class="form-section" style="display:inline-block;margin-bottom:2rem;">
-        <form method="post" action="{% url 'orders:admin_cancel_order' order.pk %}" onsubmit="return confirm('Are you sure you want to cancel this order?');" style="display:inline;">
+        <form method="post" action="{% url 'orders:admin_cancel_order' order.pk %}" onsubmit="return showConfirmModal('Are you sure you want to cancel this order?', this);" style="display:inline;">
             {% csrf_token %}
             <button type="submit" class="btn btn-outline" style="color:var(--danger);border-color:var(--danger);padding:0.8rem 1.8rem;">Cancel Order (Admin)</button>
         </form>
     </div>
     {% endif %}
+
+    <div class="form-section" style="margin-bottom:2rem;">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Refund</h3>
+        <p style="color:var(--muted);margin-bottom:0.75rem;">Status: <strong>{{ order.get_refund_status_display }}</strong>{% if order.refunded_at %} on {{ order.refunded_at|date:"M d, Y h:i A" }}{% endif %}</p>
+        {% if order.refund_note %}<p style="color:var(--muted);margin-bottom:0.75rem;">Note: {{ order.refund_note }}</p>{% endif %}
+        {% if order.refund_bank_name or order.refund_account_number or order.refund_account_name %}
+        <div style="background:var(--white);border:1px solid var(--border);padding:1rem;border-radius:var(--radius);margin-bottom:1rem;">
+            <h4 style="color:var(--primary);margin:0 0 0.5rem 0;font-size:0.95rem;">Refund Bank Details</h4>
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Bank:</strong> {{ order.refund_bank_name }}</p>
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Account Number:</strong> {{ order.refund_account_number }}</p>
+            <p style="margin:0;font-size:0.9rem;"><strong>Account Name:</strong> {{ order.refund_account_name }}</p>
+            <p style="margin:0.5rem 0 0 0;font-size:0.85rem;color:var(--muted);">Refund Amount: ₦{{ order.total|floatformat:2|intcomma }}</p>
+        </div>
+        {% endif %}
+        {% if order.refund_eligible %}
+        <form method="post" action="{% url 'orders:admin_mark_refunded' order.pk %}">
+            {% csrf_token %}
+            <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Edit Bank Details (optional override):</label>
+            <input type="text" name="refund_bank_name" value="{{ order.refund_bank_name }}" placeholder="Bank Name" class="form-control" style="margin-bottom:0.5rem;">
+            <input type="text" name="refund_account_number" value="{{ order.refund_account_number }}" placeholder="Account Number" class="form-control" style="margin-bottom:0.5rem;">
+            <input type="text" name="refund_account_name" value="{{ order.refund_account_name }}" placeholder="Account Name" class="form-control" style="margin-bottom:0.75rem;">
+            <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Refund Note (optional):</label>
+            <textarea name="refund_note" class="form-control" rows="2" style="margin-bottom:1rem;" placeholder="e.g. Refunded ₦X to customer's bank account">{{ order.refund_note }}</textarea>
+            <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;">Mark as Refunded</button>
+        </form>
+        {% elif order.status == "cancelled" and order.refund_status == "refunded" %}
+        <span class="status-badge status-payment_received">Refunded ✓</span>
+        {% elif order.status == "cancelled" and order.refund_status == "none" %}
+        <p style="color:var(--muted);font-size:0.9rem;">No refund due (payment was not verified).</p>
+        {% else %}
+        <p style="color:var(--muted);font-size:0.9rem;">Refund becomes available after the order is cancelled.</p>
+        {% endif %}
+    </div>
 
     <div class="form-section">
         <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Update Order Status</h3>

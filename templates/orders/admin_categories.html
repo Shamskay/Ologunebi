@@ -43,7 +43,7 @@
                 <td style="text-align:center;padding:1rem;">{{ cat.items.count }}</td>
                 <td style="text-align:center;padding:1rem;">
                     <a href="{% url 'orders:admin_category_edit' cat.pk %}" class="btn btn-outline btn-sm" style="padding:0.35rem 0.8rem;font-size:0.85rem;margin-right:0.25rem;">Edit</a>
-                    <form method="post" action="{% url 'orders:admin_category_delete' cat.pk %}" style="display:inline;" onsubmit="return confirm('Delete this category? Items in it will also be deleted.');">
+                    <form method="post" action="{% url 'orders:admin_category_delete' cat.pk %}" style="display:inline;" onsubmit="return showConfirmModal('Delete this category? Items in it will also be deleted.', this);"
                         {% csrf_token %}
                         <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger);padding:0.35rem 0.8rem;font-size:0.85rem;">Delete</button>
                     </form>

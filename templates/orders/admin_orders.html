@@ -37,7 +37,7 @@
                         {{ order.get_status_display }}
                     </span>
                 </td>
-                <td style="text-align:right;padding:1rem; font-weight:bold;color:var(--primary);">₦{{ order.total|intcomma }}</td>
+                <td style="text-align:right;padding:1rem; font-weight:bold;color:var(--primary);">₦{{ order.total|floatformat:2|intcomma }}</td>
                 <td style="padding:1rem;color:var(--muted);font-size:0.9rem;">{{ order.created_at|date:"M d, Y h:i A" }}</td>
                 <td style="text-align:center;padding:1rem;">
                     <a href="{% url 'orders:admin_order_detail' order.pk %}" class="btn btn-outline btn-sm" style="padding:0.4rem 0.9rem;font-size:0.85rem;">View</a>

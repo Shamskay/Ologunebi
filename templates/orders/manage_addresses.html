@@ -62,7 +62,7 @@
                 <button type="submit" class="btn btn-outline btn-sm" style="padding:0.4rem 0.9rem;font-size:0.85rem;">Set Default</button>
                 {% endif %}
             </form>
-            <form method="post" style="display:inline;" onsubmit="return confirm('Delete this address?');">
+            <form method="post" style="display:inline;" onsubmit="return showConfirmModal('Delete this address?', this);">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="address_id" value="{{ addr.id }}">

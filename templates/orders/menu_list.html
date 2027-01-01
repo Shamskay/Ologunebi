@@ -51,7 +51,7 @@
             </div>
             <div class="card-content">
                 <div class="card-title">{{ item.name }}</div>
-                <div class="card-price">₦{{ item.price|intcomma }}</div>
+                <div class="card-price">₦{{ item.price|floatformat:2|intcomma }}</div>
                 {% if item.description %}
                 <div class="card-desc">{{ item.description }}</div>
                 {% else %}
@@ -62,7 +62,7 @@
                     <form method="post" action="{% url 'orders:cart_add' %}">
                         {% csrf_token %}
                         <input type="hidden" name="item_id" value="{{ item.id }}">
-                        <input type="number" name="quantity" value="1" min="1" max="{% if item.track_inventory %}{{ item.stock_quantity }}{% else %}10{% endif %}" placeholder="1">
+                        <input type="number" name="quantity" value="1" min="1" placeholder="1">
                         <button type="submit" class="btn btn-primary btn-sm">Add to Cart</button>
                     </form>
                     {% endif %}

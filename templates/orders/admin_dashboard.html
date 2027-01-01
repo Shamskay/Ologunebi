@@ -17,7 +17,7 @@
         </div>
         <div class="form-section" style="padding:1.5rem;">
             <div style="font-size:0.85rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:0.5rem;">Total Revenue</div>
-            <div style="font-size:2rem;font-weight:800;color:var(--primary);">₦{{ total_revenue|intcomma }}</div>
+            <div style="font-size:2rem;font-weight:800;color:var(--primary);">₦{{ total_revenue|floatformat:2|intcomma }}</div>
         </div>
         <div class="form-section" style="padding:1.5rem;">
             <div style="font-size:0.85rem;color:var(--warning);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:0.5rem;">Pending Payment</div>
@@ -77,7 +77,7 @@
                             {{ order.get_status_display }}
                         </span>
                     </td>
-                    <td style="text-align:right;padding:1rem; font-weight:bold;color:var(--primary);">₦{{ order.total|intcomma }}</td>
+                    <td style="text-align:right;padding:1rem; font-weight:bold;color:var(--primary);">₦{{ order.total|floatformat:2|intcomma }}</td>
                     <td style="padding:1rem;color:var(--muted);font-size:0.9rem;">{{ order.created_at|date:"M d, Y h:i A" }}</td>
                     <td style="text-align:center;padding:1rem;">
                         <a href="{% url 'orders:admin_order_detail' order.pk %}" class="btn btn-outline btn-sm" style="padding:0.4rem 0.9rem;font-size:0.85rem;">View</a>

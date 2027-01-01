@@ -36,10 +36,10 @@
                         {{ order.get_status_display }}
                     </span>
                 </td>
-                <td style="text-align:right;padding:1rem; font-weight:bold;color:var(--primary);">₦{{ order.total|intcomma }}</td>
+                <td style="text-align:right;padding:1rem; font-weight:bold;color:var(--primary);">₦{{ order.total|floatformat:2|intcomma }}</td>
                 <td style="padding:1rem;">{{ order.created_at|date:"M d, Y h:i A" }}</td>
                 <td style="text-align:center;padding:1rem;">
-                    <a href="{% url 'orders:order_status' order.pk %}" class="btn btn-outline btn-sm" style="padding:0.4rem 0.9rem;font-size:0.85rem;">View</a>
+                    <a href="{% url 'orders:order_status' order.pk %}?token={{ order.access_token|urlencode }}" class="btn btn-outline btn-sm" style="padding:0.4rem 0.9rem;font-size:0.85rem;">View</a>
                 </td>
             </tr>
             {% endfor %}

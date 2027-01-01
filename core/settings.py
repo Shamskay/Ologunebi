@@ -17,6 +17,9 @@ from dotenv import load_dotenv
 # Load environment variables from .env file if present
 load_dotenv()
 
+import pymysql
+pymysql.install_as_MySQLdb()
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -28,19 +31,22 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = config('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# DEBUG = True
+DEBUG = config('DEBUG', default=False, cast=bool)
 
-ALLOWED_HOSTS = [
-    "127.0.0.1",
-    "localhost",
-    ".vercel.app"
-]
+# ALLOWED_HOSTS = [
+#     "127.0.0.1",
+#     "localhost",
+#     ".vercel.app"
+# ]
+ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='').split(',')
 
-CSRF_TRUSTED_ORIGINS = [
-    "http://127.0.0.1:8000",
-    "http://localhost:8000",
-    "https://ologunebi.vercel.app",
-]
+# CSRF_TRUSTED_ORIGINS = [
+#     "http://127.0.0.1:8000",
+#     "http://localhost:8000",
+#     "https://ologunebi.vercel.app",
+# ]
+CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='').split(',')
 
 
 # Application definition
@@ -91,13 +97,28 @@ WSGI_APPLICATION = "core.wsgi.application"
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-_db_url = config('DATABASE_URL')
+# Repository Postgres/DATABASE_URL config (kept for reference, disabled):
+# _db_url = config('DATABASE_URL')
+# DATABASES = {
+#     "default": dj_database_url.parse(
+#         _db_url,
+#         conn_max_age=600,
+#         ssl_require=_db_url.startswith('postgres'),
+#     ),
+# }
+
 DATABASES = {
-    "default": dj_database_url.parse(
-        _db_url,
-        conn_max_age=600,
-        ssl_require=_db_url.startswith('postgres'),
-    ),
+    'default': {
+        'ENGINE': 'django.db.backends.mysql',
+        'NAME': 'ologunebi_signature_kitchen',
+        'USER': 'root',
+        'PASSWORD': '',
+        'HOST': '127.0.0.1',
+        'PORT': '3306',
+        'OPTIONS': {
+            'autocommit': True,
+        },
+    }
 }
 
 

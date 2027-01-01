@@ -54,6 +54,12 @@ class Order(models.Model):
         ("cancelled", "Cancelled"),
     ]
 
+    REFUND_CHOICES = [
+        ("none", "Not Eligible"),
+        ("pending", "Refund Pending"),
+        ("refunded", "Refunded"),
+    ]
+
     # Guest customer details (required for all orders)
     customer_name = models.CharField(max_length=200)
     customer_phone = models.CharField(max_length=20)
@@ -78,6 +84,16 @@ class Order(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     scheduled_for = models.DateTimeField(null=True, blank=True, help_text="Scheduled delivery date/time (optional)")
 
+    # Refund tracking
+    refund_status = models.CharField(max_length=10, choices=REFUND_CHOICES, default="none")
+    refund_note = models.TextField(blank=True, help_text="Admin note about the refund")
+    refunded_at = models.DateTimeField(null=True, blank=True)
+
+    # Refund bank details (provided by customer on cancellation)
+    refund_bank_name = models.CharField(max_length=200, blank=True)
+    refund_account_number = models.CharField(max_length=50, blank=True)
+    refund_account_name = models.CharField(max_length=200, blank=True)
+
     class Meta:
         ordering = ["-created_at"]
 
@@ -87,6 +103,17 @@ class Order(models.Model):
     @property
     def items_total(self):
         return self.total - self.delivery_fee - self.tax
+
+    @property
+    def refund_eligible(self):
+        return self.status == "cancelled" and self.refund_status == "pending"
+
+    @property
+    def refund_account_masked(self):
+        number = self.refund_account_number or ""
+        if len(number) <= 4:
+            return "*" * len(number)
+        return "*" * (len(number) - 4) + number[-4:]
 
 
 class OrderItem(models.Model):

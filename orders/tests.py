@@ -1,9 +1,13 @@
 from django.test import TestCase, Client
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from decimal import Decimal
+from unittest.mock import patch
+from urllib.parse import urlencode
 
 from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, Review
+from .views import make_order_token
 
 
 class CategoryModelTest(TestCase):
@@ -137,6 +141,66 @@ class ViewsTest(TestCase):
         response = self.client.get(reverse("orders:checkout"))
         self.assertEqual(response.status_code, 302)  # redirects to cart
 
+    def test_checkout_invalid_receipt_does_not_create_order_or_deduct_stock(self):
+        self.item.track_inventory = True
+        self.item.stock_quantity = 5
+        self.item.save()
+        self.client.post(reverse("orders:cart_add"), {"item_id": self.item.pk, "quantity": 2})
+
+        response = self.client.post(reverse("orders:checkout"), {
+            "customer_name": "John Doe",
+            "customer_phone": "08012345678",
+            "customer_address": "123 Test St",
+            "receipt": SimpleUploadedFile("note.txt", b"hello", content_type="text/plain"),
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Order.objects.count(), 0)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.stock_quantity, 5)
+        self.assertEqual(self.client.session["cart"], {str(self.item.pk): 2})
+
+    def test_checkout_valid_receipt_creates_order_and_deducts_stock(self):
+        self.item.track_inventory = True
+        self.item.stock_quantity = 5
+        self.item.save()
+        self.client.post(reverse("orders:cart_add"), {"item_id": self.item.pk, "quantity": 2})
+
+        response = self.client.post(reverse("orders:checkout"), {
+            "customer_name": "John Doe",
+            "customer_phone": "08012345678",
+            "customer_address": "123 Test St",
+            "receipt": SimpleUploadedFile("receipt.pdf", b"%PDF-1.4", content_type="application/pdf"),
+        })
+
+        self.assertEqual(response.status_code, 302)
+        order = Order.objects.get()
+        self.assertEqual(order.total, Decimal("5750.00"))
+        expected = f"{reverse('orders:order_status', args=[order.pk])}?{urlencode({'token': make_order_token(order)})}"
+        self.assertEqual(response.url, expected)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.stock_quantity, 3)
+        self.assertTrue(hasattr(order, "receipt"))
+        self.assertEqual(self.client.session["cart"], {})
+
+    def test_checkout_insufficient_stock_does_not_create_order(self):
+        self.item.track_inventory = True
+        self.item.stock_quantity = 1
+        self.item.save()
+        self.client.post(reverse("orders:cart_add"), {"item_id": self.item.pk, "quantity": 2})
+
+        response = self.client.post(reverse("orders:checkout"), {
+            "customer_name": "John Doe",
+            "customer_phone": "08012345678",
+            "customer_address": "123 Test St",
+        })
+
+        self.assertEqual(response.status_code, 200, f"status={response.status_code} url={getattr(response, 'url', '')}")
+        self.assertEqual(Order.objects.count(), 0)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.stock_quantity, 1)
+        self.assertEqual(self.client.session["cart"], {str(self.item.pk): 2})
+
     def test_review_requires_login(self):
         response = self.client.get(reverse("orders:menu_detail", kwargs={"slug": "jollof-rice"}))
         self.assertEqual(response.status_code, 200)
@@ -161,3 +225,271 @@ class ViewsTest(TestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertTrue(Review.objects.filter(menu_item=self.item, user=self.user).exists())
+
+
+class RefundCancelTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="owner", password="ownerpass123")
+        self.staff = User.objects.create_user(username="staff", password="staffpass123", is_staff=True)
+        self.category = Category.objects.create(name="Meals", slug="meals")
+        self.tracked = MenuItem.objects.create(
+            category=self.category,
+            name="Tracked Item",
+            slug="tracked-item",
+            price=Decimal("2000.00"),
+            track_inventory=True,
+            stock_quantity=10,
+        )
+        self.untracked = MenuItem.objects.create(
+            category=self.category,
+            name="Untracked Item",
+            slug="untracked-item",
+            price=Decimal("1500.00"),
+            track_inventory=False,
+        )
+
+    def make_order(self, user=None, status="pending", refund_status="none", items=None):
+        order = Order.objects.create(
+            customer_name="John Doe",
+            customer_phone="08012345678",
+            customer_email="john@example.com",
+            customer_address="123 Test St",
+            user=user,
+            status=status,
+            refund_status=refund_status,
+            total=Decimal("3500.00"),
+        )
+        for item, quantity in (items or []):
+            OrderItem.objects.create(order=order, menu_item=item, quantity=quantity, price=item.price)
+        return order
+
+    def test_customer_cancel_restores_tracked_stock_only_and_ignores_second_cancel(self):
+        self.tracked.stock_quantity = 8
+        self.tracked.save()
+        order = self.make_order(status="pending", items=[(self.tracked, 2), (self.untracked, 1)])
+        token = make_order_token(order)
+        url = f"{reverse('orders:cancel_order', args=[order.pk])}?{urlencode({'token': token})}"
+
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "cancelled")
+        self.tracked.refresh_from_db()
+        self.assertEqual(self.tracked.stock_quantity, 10)
+        self.assertIsNone(self.untracked.stock_quantity)
+
+        self.client.post(url)
+        self.tracked.refresh_from_db()
+        self.assertEqual(self.tracked.stock_quantity, 10)
+
+    def test_admin_cancel_restores_stock_and_sets_refund_pending(self):
+        self.tracked.stock_quantity = 8
+        self.tracked.save()
+        order = self.make_order(user=self.owner, status="payment_received", items=[(self.tracked, 2)])
+        self.client.login(username="staff", password="staffpass123")
+        url = reverse("orders:admin_cancel_order", args=[order.pk])
+
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "cancelled")
+        self.assertEqual(order.refund_status, "pending")
+        self.tracked.refresh_from_db()
+        self.assertEqual(self.tracked.stock_quantity, 10)
+
+        self.client.post(url)
+        self.tracked.refresh_from_db()
+        self.assertEqual(self.tracked.stock_quantity, 10)
+
+    def test_non_staff_cannot_use_admin_cancel(self):
+        self.tracked.stock_quantity = 8
+        self.tracked.save()
+        order = self.make_order(status="pending", items=[(self.tracked, 2)])
+        self.client.login(username="owner", password="ownerpass123")
+
+        response = self.client.post(reverse("orders:admin_cancel_order", args=[order.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "pending")
+        self.tracked.refresh_from_db()
+        self.assertEqual(self.tracked.stock_quantity, 8)
+
+    def test_admin_mark_refunded_records_details_and_ignores_second_mark(self):
+        order = self.make_order(user=self.owner, status="cancelled", refund_status="pending")
+        order.refund_bank_name = "Test Bank"
+        order.refund_account_number = "1234567890"
+        order.refund_account_name = "John Doe"
+        order.save()
+        self.client.login(username="staff", password="staffpass123")
+        url = reverse("orders:admin_mark_refunded", args=[order.pk])
+
+        response = self.client.post(url, {
+            "refund_note": "Refunded via transfer",
+            "refund_bank_name": "Test Bank",
+            "refund_account_number": "1234567890",
+            "refund_account_name": "John Doe",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_status, "refunded")
+        self.assertEqual(order.refund_note, "Refunded via transfer")
+        self.assertIsNotNone(order.refunded_at)
+
+        self.client.post(url, {"refund_note": "Again"})
+        order.refresh_from_db()
+        self.assertEqual(order.refund_note, "Refunded via transfer")
+
+
+class OrderAccessTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="owner", password="ownerpass123")
+        self.other = User.objects.create_user(username="other", password="otherpass123")
+        self.category = Category.objects.create(name="Meals", slug="meals")
+        self.item = MenuItem.objects.create(
+            category=self.category,
+            name="Jollof Rice",
+            slug="jollof-rice-access",
+            price=Decimal("2000.00"),
+            track_inventory=True,
+            stock_quantity=10,
+        )
+
+    def make_order(self, user=None, status="pending", refund_status="none"):
+        return Order.objects.create(
+            customer_name="John Doe",
+            customer_phone="08012345678",
+            customer_email="john@example.com",
+            customer_address="123 Test St",
+            user=user,
+            status=status,
+            refund_status=refund_status,
+            total=Decimal("2000.00"),
+        )
+
+    def test_order_status_requires_owner_or_token(self):
+        order = self.make_order()
+        url = reverse("orders:order_status", args=[order.pk])
+
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+        token = make_order_token(order)
+        self.assertEqual(
+            self.client.get(f"{url}?{urlencode({'token': token})}").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(f"{url}?{urlencode({'token': token + 'x'})}").status_code,
+            404,
+        )
+
+    def test_order_status_owner_plain_and_non_owner_blocked(self):
+        order = self.make_order(user=self.owner)
+        url = reverse("orders:order_status", args=[order.pk])
+
+        self.client.login(username="owner", password="ownerpass123")
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+        self.client.logout()
+        self.client.login(username="other", password="otherpass123")
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_guest_can_submit_refund_details_with_token(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        token = make_order_token(order)
+        url = reverse("orders:submit_refund_details", args=[order.pk])
+
+        self.assertEqual(self.client.post(url, {
+            "refund_bank_name": "Test Bank",
+            "refund_account_number": "1234567890",
+            "refund_account_name": "John Doe",
+        }).status_code, 404)
+
+        response = self.client.post(f"{url}?{urlencode({'token': token})}", {
+            "refund_bank_name": "Test Bank",
+            "refund_account_number": "1234567890",
+            "refund_account_name": "John Doe",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_bank_name, "Test Bank")
+        self.assertEqual(order.refund_account_number, "1234567890")
+
+    def test_guest_can_view_cancelled_refund_page_with_masked_details(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        order.refund_bank_name = "Test Bank"
+        order.refund_account_number = "1234567890"
+        order.refund_account_name = "John Doe"
+        order.save()
+        token = make_order_token(order)
+
+        response = self.client.get(
+            f"{reverse('orders:order_status', args=[order.pk])}?{urlencode({'token': token})}"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "******7890")
+
+    def test_guest_can_cancel_with_token_and_restores_stock(self):
+        order = self.make_order(status="pending")
+        OrderItem.objects.create(order=order, menu_item=self.item, quantity=2, price=self.item.price)
+        self.item.stock_quantity = 8
+        self.item.save()
+        token = make_order_token(order)
+        url = reverse("orders:cancel_order", args=[order.pk])
+
+        self.assertEqual(self.client.post(url).status_code, 404)
+
+        response = self.client.post(f"{url}?{urlencode({'token': token})}")
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "cancelled")
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.stock_quantity, 10)
+
+    def test_order_history_uses_tokens(self):
+        order = self.make_order(user=self.owner)
+        self.client.login(username="owner", password="ownerpass123")
+        response = self.client.get(reverse("orders:order_history"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f"?{urlencode({'token': make_order_token(order)})}")
+
+    def test_non_owner_cannot_post_to_order_status(self):
+        order = self.make_order(user=self.owner)
+        self.client.login(username="other", password="otherpass123")
+        response = self.client.post(
+            reverse("orders:order_status", args=[order.pk]),
+            {"action": "send_reply", "message": "hack"},
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_invoice_generation_does_not_use_system_fonts(self):
+        order = self.make_order(user=self.owner, status="payment_received")
+        PaymentReceipt.objects.create(
+            order=order,
+            file=SimpleUploadedFile("receipt.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            is_verified=True,
+        )
+        self.client.login(username="owner", password="ownerpass123")
+        url = reverse("orders:download_invoice", args=[order.pk])
+
+        with patch("reportlab.pdfbase.ttfonts.TTFont", side_effect=AssertionError("TTFont used")):
+            response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertTrue(response.content.startswith(b"%PDF"))
+
+    def test_download_receipt_requires_token(self):
+        order = self.make_order()
+        PaymentReceipt.objects.create(
+            order=order,
+            file=SimpleUploadedFile("receipt.pdf", b"%PDF-1.4", content_type="application/pdf"),
+        )
+        url = reverse("orders:download_receipt", args=[order.pk])
+
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+        token = make_order_token(order)
+        response = self.client.get(f"{url}?{urlencode({'token': token})}")
+        self.assertEqual(response.status_code, 200)

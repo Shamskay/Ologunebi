@@ -4,13 +4,16 @@ from django.contrib import messages
 from django.contrib.auth import login as auth_login, logout as auth_logout
 from django.contrib.auth.forms import UserCreationForm, AuthenticationForm
 from django.contrib.auth.decorators import login_required
+from django.core import signing
 from django.core.paginator import Paginator
 from django.contrib.admin.views.decorators import staff_member_required
+from django.db import transaction
 from django.db.models import Count, Sum, Q, Avg
+from django.http import Http404
 from django.utils import timezone
 from django.urls import reverse
 from datetime import timedelta
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from django_ratelimit.decorators import ratelimit
 
 from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, OrderMessage, Address, Review
@@ -126,24 +129,44 @@ def cart_add(request):
     item_id = request.POST.get("item_id")
     quantity = int(request.POST.get("quantity", 1))
     cart = request.session.get("cart", {})
-    cart[str(item_id)] = cart.get(str(item_id), 0) + quantity
+    try:
+        item = MenuItem.objects.get(id=item_id)
+    except MenuItem.DoesNotExist:
+        messages.error(request, "Item not found.")
+        return redirect("orders:menu_list")
+    if quantity > 0:
+        cart[str(item_id)] = cart.get(str(item_id), 0) + quantity
+        messages.success(request, "Item added to cart.")
+    else:
+        cart.pop(str(item_id), None)
+        messages.success(request, "Item removed from cart.")
     request.session["cart"] = cart
-    messages.success(request, "Item added to cart.")
     return redirect("orders:menu_list")
 
 
 @require_POST
 def cart_update(request):
-    item_id = request.POST.get("item_id")
-    quantity = int(request.POST.get("quantity", 1))
     cart = request.session.get("cart", {})
-    if quantity > 0:
-        cart[str(item_id)] = quantity
-        messages.success(request, "Cart updated.")
-    else:
-        cart.pop(str(item_id), None)
-        messages.success(request, "Item removed from cart.")
+    item_ids = request.POST.getlist("item_id")
+    if not item_ids:
+        return redirect("orders:cart_view")
+    # Apply updates (no stock cap; any positive amount allowed)
+    updated = False
+    for item_id in item_ids:
+        qty_raw = request.POST.get(f"quantity-{item_id}", "1")
+        try:
+            quantity = int(qty_raw)
+        except ValueError:
+            quantity = 1
+        if quantity <= 0:
+            cart.pop(str(item_id), None)
+            updated = True
+        else:
+            cart[str(item_id)] = quantity
+            updated = True
     request.session["cart"] = cart
+    if updated:
+        messages.success(request, "Cart updated.")
     return redirect("orders:cart_view")
 
 
@@ -286,8 +309,28 @@ def checkout(request):
                 "default_address": default_address,
             })
 
-        scheduled_for_str = request.POST.get("scheduled_for", "").strip()
+        receipt_file = request.FILES.get("receipt")
+        receipt_error = (
+            validate_uploaded_file(receipt_file, ALLOWED_RECEIPT_TYPES, MAX_RECEIPT_SIZE)
+            if receipt_file
+            else None
+        )
+        if receipt_error:
+            messages.error(request, receipt_error)
+            return render(request, "orders/checkout.html", {
+                "cart_items": cart_items,
+                "cart_total": total,
+                "delivery_fee": delivery_fee,
+                "tax": tax,
+                "grand_total": grand_total,
+                "payment_settings": payment_settings,
+                "default_address": default_address,
+                "all_in_stock": all_in_stock,
+                "out_of_stock_items": ", ".join(out_of_stock_items),
+            })
+
         scheduled_for = None
+        scheduled_for_str = request.POST.get("scheduled_for", "").strip()
         if scheduled_for_str:
             from datetime import datetime
             try:
@@ -295,55 +338,68 @@ def checkout(request):
             except ValueError:
                 pass
 
-        order = Order.objects.create(
-            customer_name=customer_name,
-            customer_phone=customer_phone,
-            customer_email=customer_email,
-            customer_address=customer_address,
-            user=request.user if request.user.is_authenticated else None,
-            status="pending",
-            total=grand_total,
-            delivery_fee=delivery_fee,
-            tax=tax,
-            scheduled_for=scheduled_for,
-        )
+        try:
+            with transaction.atomic():
+                locked_entries = []
+                total = 0
+                for item_id, qty in cart.items():
+                    item = MenuItem.objects.select_for_update().get(
+                        id=item_id, is_available=True
+                    )
+                    if item.track_inventory and qty > (item.stock_quantity or 0):
+                        raise ValueError(item.name)
+                    locked_entries.append((item, qty))
+                    total += item.price * qty
 
-        for entry in cart_items:
-            OrderItem.objects.create(
-                order=order,
-                menu_item=entry["item"],
-                quantity=entry["quantity"],
-                price=entry["item"].price,
+                delivery_fee = payment_settings.delivery_fee
+                tax = total * payment_settings.tax_rate / 100
+                grand_total = total + delivery_fee + tax
+
+                order = Order.objects.create(
+                    customer_name=customer_name,
+                    customer_phone=customer_phone,
+                    customer_email=customer_email,
+                    customer_address=customer_address,
+                    user=request.user if request.user.is_authenticated else None,
+                    status="pending",
+                    total=grand_total,
+                    delivery_fee=delivery_fee,
+                    tax=tax,
+                    scheduled_for=scheduled_for,
+                )
+
+                for item, qty in locked_entries:
+                    OrderItem.objects.create(
+                        order=order,
+                        menu_item=item,
+                        quantity=qty,
+                        price=item.price,
+                    )
+                    # Deduct stock for items that track inventory
+                    if item.track_inventory and item.stock_quantity is not None:
+                        item.stock_quantity -= qty
+                        item.save(update_fields=["stock_quantity"])
+
+                if receipt_file:
+                    PaymentReceipt.objects.create(order=order, file=receipt_file)
+        except (MenuItem.DoesNotExist, ValueError):
+            messages.error(
+                request,
+                "Some items are no longer available or there is not enough stock. "
+                "Please review your cart.",
             )
-            # Deduct stock for items that track inventory
-            item = entry["item"]
-            if item.track_inventory and item.stock_quantity is not None:
-                item.stock_quantity = max(0, item.stock_quantity - entry["quantity"])
-                item.save(update_fields=["stock_quantity"])
+            return redirect("orders:cart_view")
+        except Exception:
+            messages.error(request, "We could not place your order. Please try again.")
+            return redirect("orders:cart_view")
 
-        receipt_file = request.FILES.get("receipt")
-        if receipt_file:
-            receipt_error = validate_uploaded_file(receipt_file, ALLOWED_RECEIPT_TYPES, MAX_RECEIPT_SIZE)
-            if receipt_error:
-                messages.error(request, receipt_error)
-                return render(request, "orders/checkout.html", {
-                    "cart_items": cart_items,
-                    "cart_total": total,
-                    "delivery_fee": delivery_fee,
-                    "tax": tax,
-                    "grand_total": grand_total,
-                    "payment_settings": payment_settings,
-                    "default_address": default_address,
-                    "all_in_stock": all_in_stock,
-                    "out_of_stock_items": ", ".join(out_of_stock_items),
-                })
-            PaymentReceipt.objects.create(order=order, file=receipt_file)
-        else:
+        if not receipt_file:
             messages.warning(request, "No receipt uploaded. Your order is pending payment proof.")
 
         request.session["cart"] = {}
         messages.success(request, f"Order #{order.pk} placed successfully. Please upload your payment receipt if you haven't already.")
-        return redirect("orders:order_status", order_id=order.pk)
+        order.access_token = make_order_token(order)
+        return redirect(order_status_url(order))
 
     return render(request, "orders/checkout.html", {
         "cart_items": cart_items,
@@ -407,6 +463,8 @@ def order_history(request):
     paginator = Paginator(orders, 10)
     page_number = request.GET.get("page")
     page_obj = paginator.get_page(page_number)
+    for order in page_obj:
+        order.access_token = make_order_token(order)
     return render(request, "orders/order_history.html", {"orders": page_obj})
 
 
@@ -458,8 +516,37 @@ def manage_addresses(request):
     })
 
 
-def order_status(request, order_id):
+def make_order_token(order):
+    return signing.dumps(order.pk, salt="orders.order_access")
+
+
+def valid_order_token(order, token):
+    if not token:
+        return False
+    try:
+        token_order_id = signing.loads(token, salt="orders.order_access")
+    except Exception:
+        return False
+    return token_order_id == order.pk
+
+
+def get_accessible_order(request, order_id):
     order = get_object_or_404(Order, pk=order_id)
+    token = request.POST.get("token") or request.GET.get("token")
+    is_owner = request.user.is_authenticated and order.user_id == request.user.id
+    token_valid = valid_order_token(order, token)
+    if request.user.is_staff or is_owner or token_valid:
+        order.access_token = make_order_token(order)
+        return order
+    raise Http404
+
+
+def order_status_url(order):
+    return f"{reverse('orders:order_status', args=[order.pk])}?{urlencode({'token': order.access_token})}"
+
+
+def order_status(request, order_id):
+    order = get_accessible_order(request, order_id)
     receipt = None
     try:
         receipt = order.receipt
@@ -481,8 +568,11 @@ def order_status(request, order_id):
                 messages.success(request, "Your message has been sent to admin.")
             else:
                 messages.error(request, "Message cannot be empty.")
-            return redirect("orders:order_status", order_id=order.pk)
+            return redirect(order_status_url(order))
         elif action == "reupload_receipt":
+            if order.status not in ("pending", "payment_received"):
+                messages.error(request, "Receipt uploads are no longer available for this order.")
+                return redirect(order_status_url(order))
             receipt_file = request.FILES.get("receipt")
             if receipt_file:
                 if receipt:
@@ -495,75 +585,197 @@ def order_status(request, order_id):
                 messages.success(request, "New receipt uploaded. Admin will verify it.")
             else:
                 messages.error(request, "Please select a file to upload.")
-            return redirect("orders:order_status", order_id=order.pk)
+            return redirect(order_status_url(order))
+
+    token = request.POST.get("token") or request.GET.get("token")
+    can_cancel = (request.user.is_authenticated and order.user_id == request.user.id) or valid_order_token(order, token)
+    if can_cancel and order.status not in ("pending", "payment_received"):
+        can_cancel = False
 
     context = {
         "order": order,
         "receipt": receipt,
         "order_messages": order_messages,
+        "can_cancel": can_cancel,
     }
     return render(request, "orders/order_status.html", context)
 
 
-@login_required
+@require_POST
 def cancel_order(request, order_id):
-    order = get_object_or_404(Order, pk=order_id, user=request.user)
-    if order.status in ["pending", "payment_received"]:
-        order.status = "cancelled"
-        order.save()
-        messages.success(request, f"Order #{order.pk} has been cancelled.")
-    else:
-        messages.error(request, f"Order #{order.pk} cannot be cancelled at this stage.")
-    return redirect("orders:order_history")
+    order = get_accessible_order(request, order_id)
+    access_token = order.access_token
+    with transaction.atomic():
+        order = Order.objects.select_for_update().get(pk=order.pk)
+        order.access_token = access_token
+        if order.status in ["pending", "payment_received"]:
+            # Restore stock for items that track inventory
+            for item in order.items.all():
+                mi = item.menu_item
+                if mi.track_inventory and mi.stock_quantity is not None:
+                    mi.stock_quantity = mi.stock_quantity + item.quantity
+                    mi.save(update_fields=["stock_quantity"])
+            # Determine refund eligibility: only if payment was verified
+            if order.status == "payment_received":
+                order.refund_status = "pending"
+            else:
+                order.refund_status = "none"
+            order.status = "cancelled"
+            order.save()
+            messages.success(request, f"Order #{order.pk} has been cancelled.")
+            # Send cancellation email if customer has email
+            if order.customer_email:
+                try:
+                    from django.core.mail import send_mail
+                    refund_msg = (
+                        "Your payment will be refunded to your bank account within 3-5 business days."
+                        if order.refund_status == "pending"
+                        else "No payment was charged, so no refund is due."
+                    )
+                    send_mail(
+                        subject=f"Order #{order.pk} Cancelled - Ologunebi Signature Kitchen",
+                        message=(
+                            f"Dear {order.customer_name},\n\n"
+                            f"Your order #{order.pk} has been cancelled.\n\n"
+                            f"{refund_msg}\n\n"
+                            f"If you have any questions, please contact us.\n\n"
+                            f"Thank you,\nOlogunebi Signature Kitchen"
+                        ),
+                        from_email=None,
+                        recipient_list=[order.customer_email],
+                        fail_silently=True,
+                    )
+                except Exception:
+                    pass
+        else:
+            messages.error(request, f"Order #{order.pk} cannot be cancelled at this stage.")
+    return redirect(order_status_url(order))
+
+
+@require_POST
+def submit_refund_details(request, order_id):
+    order = get_accessible_order(request, order_id)
+    if not (order.status == "cancelled" and order.refund_status == "pending"):
+        messages.error(request, "This order is not eligible for a refund submission.")
+        return redirect(order_status_url(order))
+    bank_name = request.POST.get("refund_bank_name", "").strip()
+    account_number = request.POST.get("refund_account_number", "").strip()
+    account_name = request.POST.get("refund_account_name", "").strip()
+    if not bank_name or not account_number or not account_name:
+        messages.error(request, "All bank details are required.")
+        return redirect(order_status_url(order))
+    # Name matching: account holder name must partially match customer name (case-insensitive)
+    customer_name = (order.customer_name or "").lower()
+    provided_name = account_name.lower()
+    if not (provided_name in customer_name or customer_name in provided_name):
+        messages.error(
+            request,
+            f"Account holder name must match the name used when placing the order ('{order.customer_name}'). "
+            f"Please correct the account holder name and try again."
+        )
+        return redirect(order_status_url(order))
+    order.refund_bank_name = bank_name
+    order.refund_account_number = account_number
+    order.refund_account_name = account_name
+    order.save(update_fields=["refund_bank_name", "refund_account_number", "refund_account_name"])
+    messages.success(request, "Bank details submitted. Your refund will be processed within 3-5 business days.")
+    # Send confirmation email with bank details
+    if order.customer_email:
+        try:
+            from django.core.mail import send_mail
+            send_mail(
+                subject=f"Refund Details Received - Order #{order.pk}",
+                message=(
+                    f"Dear {order.customer_name},\n\n"
+                    f"We received your bank details for the refund of Order #{order.pk}.\n\n"
+                    f"Bank: {bank_name}\n"
+                    f"Account Number: {account_number}\n"
+                    f"Account Name: {account_name}\n\n"
+                    f"Refund Amount: ₦{order.total:,.2f}\n\n"
+                    f"Your refund will be processed within 3-5 business days.\n\n"
+                    f"Thank you,\nOlogunebi Signature Kitchen"
+                ),
+                from_email=None,
+                recipient_list=[order.customer_email],
+                fail_silently=True,
+            )
+        except Exception:
+            pass
+    return redirect(order_status_url(order))
 
 
 @staff_member_required
 def admin_cancel_order(request, order_id):
-    order = get_object_or_404(Order, pk=order_id)
-    if order.status != "delivered" and order.status != "cancelled":
-        order.status = "cancelled"
-        order.save()
-        messages.success(request, f"Order #{order.pk} has been cancelled.")
-    else:
-        messages.error(request, f"Order #{order.pk} cannot be cancelled.")
+    with transaction.atomic():
+        order = Order.objects.select_for_update().get(pk=order_id)
+        if order.status != "delivered" and order.status != "cancelled":
+            # Restore stock for items that track inventory
+            for item in order.items.all():
+                mi = item.menu_item
+                if mi.track_inventory and mi.stock_quantity is not None:
+                    mi.stock_quantity = mi.stock_quantity + item.quantity
+                    mi.save(update_fields=["stock_quantity"])
+            if order.status == "payment_received":
+                order.refund_status = "pending"
+            else:
+                order.refund_status = "none"
+            order.status = "cancelled"
+            order.save()
+            messages.success(request, f"Order #{order.pk} has been cancelled.")
+        else:
+            messages.error(request, f"Order #{order.pk} cannot be cancelled.")
     return redirect("orders:admin_order_detail", order_id=order.pk)
 
 
-@login_required
+@staff_member_required
+def admin_mark_refunded(request, order_id):
+    if request.method == "POST":
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(pk=order_id)
+            if order.status == "cancelled" and order.refund_status == "pending":
+                # Allow admin to override bank details
+                bn = request.POST.get("refund_bank_name", "").strip()
+                an = request.POST.get("refund_account_number", "").strip()
+                aname = request.POST.get("refund_account_name", "").strip()
+                if bn:
+                    order.refund_bank_name = bn
+                if an:
+                    order.refund_account_number = an
+                if aname:
+                    order.refund_account_name = aname
+                order.refund_status = "refunded"
+                order.refund_note = request.POST.get("refund_note", "").strip()
+                order.refunded_at = timezone.now()
+                order.save()
+                messages.success(request, f"Order #{order.pk} marked as refunded.")
+            else:
+                messages.error(request, f"Order #{order.pk} is not eligible for a refund.")
+    return redirect("orders:admin_order_detail", order_id=order_id)
+
+
 def download_receipt(request, order_id):
-    order = get_object_or_404(Order, pk=order_id)
-    if request.user.is_authenticated and order.user and order.user != request.user:
-        messages.error(request, "You do not have access to this receipt.")
-        return redirect("orders:order_history")
+    order = get_accessible_order(request, order_id)
     try:
         receipt = order.receipt
     except PaymentReceipt.DoesNotExist:
         messages.error(request, "No receipt found for this order.")
-        return redirect("orders:order_status", order_id=order.pk)
+        return redirect(order_status_url(order))
     from django.http import FileResponse
     return FileResponse(receipt.file, as_attachment=True, filename=f"receipt_order_{order.pk}")
 
 
-@login_required
 def download_invoice(request, order_id):
-    order = get_object_or_404(Order, pk=order_id)
-    if request.user.is_authenticated and order.user and order.user != request.user:
-        messages.error(request, "You do not have access to this invoice.")
-        return redirect("orders:order_history")
+    order = get_accessible_order(request, order_id)
     if order.receipt and not order.receipt.is_verified:
         messages.error(request, "Invoice is only available after payment is confirmed.")
-        return redirect("orders:order_status", order_id=order.pk)
+        return redirect(order_status_url(order))
 
     from django.http import HttpResponse
     from reportlab.lib.pagesizes import letter
     from reportlab.lib import colors
     from reportlab.lib.units import inch
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    pdfmetrics.registerFont(TTFont("Arial", "C:/Windows/Fonts/arial.ttf"))
-    pdfmetrics.registerFont(TTFont("Arial-Bold", "C:/Windows/Fonts/arialbd.ttf"))
 
     response = HttpResponse(content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="invoice_order_{order.pk}.pdf"'
@@ -589,13 +801,13 @@ def download_invoice(request, order_id):
     ]
     info_table = Table(info_data, colWidths=[2*inch, 4.5*inch])
     info_table.setStyle(TableStyle([
-        ("FONTNAME", (0, 0), (0, -1), "Arial-Bold"),
-        ("FONTNAME", (1, 0), (1, -1), "Arial"),
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+        ("FONTNAME", (1, 0), (1, -1), "Helvetica"),
         ("FONTSIZE", (0, 0), (-1, -1), 10),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
         ("TOPPADDING", (0, 0), (-1, -1), 6),
         ("TEXTCOLOR", (0, 5), (1, 5), colors.HexColor("#155724")),
-        ("FONTNAME", (0, 5), (1, 5), "Arial-Bold"),
+        ("FONTNAME", (0, 5), (1, 5), "Helvetica-Bold"),
     ]))
     elements.append(info_table)
     elements.append(Spacer(1, 30))
@@ -604,7 +816,7 @@ def download_invoice(request, order_id):
     elements.append(Paragraph("Order Items", styles["Heading2"]))
     elements.append(Spacer(1, 10))
 
-    item_data = [["Item", "Qty", "Price (₦)", "Subtotal (₦)"]]
+    item_data = [["Item", "Qty", "Price (NGN)", "Subtotal (NGN)"]]
     for item in order.items.all():
         item_data.append([item.menu_item.name, str(item.quantity), f"{item.price:,.2f}", f"{item.subtotal:,.2f}"])
 
@@ -612,7 +824,7 @@ def download_invoice(request, order_id):
     items_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B0000")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
-        ("FONTNAME", (0, 0), (-1, 0), "Arial-Bold"),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
         ("FONTSIZE", (0, 0), (-1, -1), 10),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8f9fa")]),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#ddd")),
@@ -627,24 +839,24 @@ def download_invoice(request, order_id):
     # Totals
     subtotal = order.total - order.delivery_fee - order.tax
     totals_data = [
-        ["Subtotal:", f"₦{subtotal:,.2f}"],
+        ["Subtotal:", f"NGN{subtotal:,.2f}"],
     ]
     if order.delivery_fee > 0:
-        totals_data.append(["Delivery Fee:", f"₦{order.delivery_fee:,.2f}"])
+        totals_data.append(["Delivery Fee:", f"NGN{order.delivery_fee:,.2f}"])
     if order.tax > 0:
-        totals_data.append(["Tax:", f"₦{order.tax:,.2f}"])
-    totals_data.append(["Grand Total:", f"₦{order.total:,.2f}"])
+        totals_data.append(["Tax:", f"NGN{order.tax:,.2f}"])
+    totals_data.append(["Grand Total:", f"NGN{order.total:,.2f}"])
 
     totals_table = Table(totals_data, colWidths=[4.5*inch, 2*inch])
     totals_table.setStyle(TableStyle([
-        ("FONTNAME", (0, 0), (0, -1), "Arial"),
-        ("FONTNAME", (1, 0), (1, -1), "Arial-Bold"),
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica"),
+        ("FONTNAME", (1, 0), (1, -1), "Helvetica-Bold"),
         ("ALIGN", (1, 0), (1, -1), "RIGHT"),
         ("FONTSIZE", (0, 0), (-1, -1), 10),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
         ("TOPPADDING", (0, 0), (-1, -1), 6),
         ("LINEABOVE", (0, -2), (-1, -2), 1, colors.HexColor("#8B0000")),
-        ("FONTNAME", (0, -1), (-1, -1), "Arial-Bold"),
+        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
         ("TEXTCOLOR", (0, -1), (-1, -1), colors.HexColor("#155724")),
         ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#e7f3ff")),
     ]))
@@ -713,14 +925,7 @@ def admin_order_detail(request, order_id):
                 receipt.is_verified = True
                 receipt.save()
             messages.success(request, f"Payment for Order #{order.pk} has been verified.")
-            wa_url = get_whatsapp_notification_url(
-                order,
-                f"🍽️ *Ologunebi Signature Kitchen - Payment Verified*%0A%0A"
-                f"Order #{order.pk} payment has been verified.%0A"
-                f"Status: Payment Received ✅%0A%0A"
-                f"Thank you for your order!"
-            )
-            return redirect(wa_url)
+            return redirect("orders:admin_order_detail", order_id=order.pk)
         elif action == "reject_payment":
             order.status = "pending"
             order.save()
@@ -732,14 +937,7 @@ def admin_order_detail(request, order_id):
                 receipt.admin_note = admin_note
                 receipt.save()
             messages.warning(request, f"Payment for Order #{order.pk} was rejected.")
-            wa_url = get_whatsapp_notification_url(
-                order,
-                f"🍽️ *Ologunebi Signature Kitchen - Payment Rejected*%0A%0A"
-                f"Order #{order.pk} payment could not be verified.%0A"
-                f"Status: Pending Payment ⚠️%0A%0A"
-                f"Please re-upload your payment receipt or contact us."
-            )
-            return redirect(wa_url)
+            return redirect("orders:admin_order_detail", order_id=order.pk)
         elif action == "update_status":
             new_status = request.POST.get("status")
             if new_status in dict(Order.STATUS_CHOICES):
@@ -753,14 +951,7 @@ def admin_order_detail(request, order_id):
                 }
                 status_msg = status_messages.get(new_status, f"Your order #{order.pk} status has been updated to {order.get_status_display()}.")
                 messages.success(request, f"Order #{order.pk} status updated to {order.get_status_display()}.")
-                wa_url = get_whatsapp_notification_url(
-                    order,
-                    f"🍽️ *Ologunebi Signature Kitchen - Order Update*%0A%0A"
-                    f"{status_msg}%0A%0A"
-                    f"Order #{order.pk} - {order.get_status_display()}%0A%0A"
-                    f"Thank you for choosing us!"
-                )
-                return redirect(wa_url)
+                return redirect("orders:admin_order_detail", order_id=order.pk)
         elif action == "send_message":
             message_text = request.POST.get("message", "").strip()
             if message_text:
@@ -912,6 +1103,8 @@ def admin_menu_item_add(request):
                     price=price,
                     image=image,
                     is_available=is_available,
+                    track_inventory=request.POST.get("track_inventory") == "on",
+                    stock_quantity=int(request.POST.get("stock_quantity") or 0) if request.POST.get("track_inventory") == "on" else None,
                 )
                 messages.success(request, f"Menu item '{name}' created.")
                 return redirect("orders:admin_menu_items")
@@ -953,8 +1146,18 @@ def admin_menu_item_edit(request, item_id):
                 item.description = description
                 item.price = price
                 item.is_available = is_available
+                item.track_inventory = request.POST.get("track_inventory") == "on"
                 if image:
                     item.image = image
+                stock_raw = request.POST.get("stock_quantity", "").strip()
+                if stock_raw and item.track_inventory:
+                    try:
+                        add_qty = int(stock_raw)
+                    except ValueError:
+                        add_qty = 0
+                    item.stock_quantity = (item.stock_quantity or 0) + add_qty
+                elif not item.track_inventory:
+                    item.stock_quantity = None
                 item.save()
                 messages.success(request, f"Menu item '{name}' updated.")
                 return redirect("orders:admin_menu_items")

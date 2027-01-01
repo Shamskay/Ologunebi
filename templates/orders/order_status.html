@@ -16,7 +16,61 @@
     {% if order.scheduled_for %}
     <p style="color:var(--muted);margin-bottom:2rem;">Scheduled delivery: {{ order.scheduled_for|date:"M d, Y h:i A" }}</p>
     {% endif %}
+    {% if order.status == "cancelled" %}
+    <div style="background:var(--warning-bg, #fff3cd);border:1px solid #ffeeba;padding:1rem;border-radius:var(--radius);margin-bottom:1.5rem;">
+        <strong>Order Cancelled.</strong>
+        {% if order.refund_status == "pending" %}
+        Your payment will be refunded to your bank account within 3-5 business days.
+        {% elif order.refund_status == "refunded" %}
+        Your refund has been processed.
+        {% else %}
+        No payment was charged, so no refund is due.
+        {% endif %}
+    </div>
+    {% endif %}
 
+    {% if order.status == "cancelled" and order.refund_status == "pending" %}
+    <div class="form-section" style="margin-bottom:2rem;">
+        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Refund Bank Details</h3>
+        <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">Please provide your bank details for the refund. The account holder name must match the name on your order ({{ order.customer_name }}).</p>
+        {% if order.refund_bank_name or order.refund_account_number or order.refund_account_name %}
+        <div style="background:var(--white);border:1px solid var(--border);padding:1rem;border-radius:var(--radius);margin-bottom:1rem;">
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Bank:</strong> {{ order.refund_bank_name }}</p>
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Account Number:</strong> {{ order.refund_account_masked }}</p>
+            <p style="margin:0;font-size:0.9rem;"><strong>Account Name:</strong> {{ order.refund_account_name }}</p>
+            <p style="margin:0.5rem 0 0 0;font-size:0.85rem;color:var(--muted);">Refund Amount: ₦{{ order.total|floatformat:2|intcomma }}</p>
+        </div>
+        <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">Details already submitted. You can update them below if needed.</p>
+        {% endif %}
+        <form method="post" action="{% url 'orders:submit_refund_details' order.pk %}?token={{ order.access_token|urlencode }}">
+            {% csrf_token %}
+            <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Bank Name:</label>
+            <input type="text" name="refund_bank_name" value="{{ order.refund_bank_name }}" class="form-control" style="margin-bottom:1rem;" required>
+            <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Account Number:</label>
+            <input type="text" name="refund_account_number" value="{{ order.refund_account_number }}" class="form-control" style="margin-bottom:1rem;" required>
+            <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Account Holder Name:</label>
+            <input type="text" name="refund_account_name" value="{{ order.refund_account_name }}" class="form-control" style="margin-bottom:1rem;" required>
+            <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;">Submit Bank Details</button>
+        </form>
+        <div style="margin-top:1rem;">
+            <button type="button" class="btn btn-outline" style="padding:0.8rem 1.8rem;color:#25d366;border-color:#25d366;" onclick="requestRefundViaWhatsApp()">Request Refund via WhatsApp</button>
+        </div>
+    </div>
+    <script>
+        function requestRefundViaWhatsApp() {
+            var phone = "2347030084980";
+            var message = "Hello Ologunebi Signature Kitchen,%0A%0AI would like to request a refund for Order #{{ order.pk }}.%0A%0APlease find my payment receipt screenshot and cancellation confirmation attached.%0A%0AMy bank details:%0A- Bank Name: [Your Bank]%0A- Account Number: [Your Account Number]%0A- Account Name: [Name on Account]%0A%0APlease verify and process my refund. Thank you.";
+            var url = "https://wa.me/" + phone + "?text=" + encodeURIComponent(message);
+            var a = document.createElement("a");
+            a.href = url;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        }
+    </script>
+    {% endif %}
     <div class="form-section">
         <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Order Items</h3>
         <div class="table-responsive">
@@ -34,25 +88,25 @@
                 <tr style="border-bottom:1px solid var(--border);">
                     <td style="padding:1rem;text-align:left;">{{ item.menu_item.name }}</td>
                     <td style="padding:1rem;text-align:center;">{{ item.quantity }}</td>
-                    <td style="padding:1rem;text-align:right;">₦{{ item.price|intcomma }}</td>
-                    <td style="padding:1rem;text-align:right; font-weight:bold;">₦{{ item.subtotal|intcomma }}</td>
+                    <td style="padding:1rem;text-align:right;">₦{{ item.price|floatformat:2|intcomma }}</td>
+                    <td style="padding:1rem;text-align:right; font-weight:bold;">₦{{ item.subtotal|floatformat:2|intcomma }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
         </div>
-        <div style="display:flex;justify-content:flex-end;font-weight:800;font-size:1.2rem;margin-top:1rem;color:var(--primary);">Total: ₦{{ order.total|intcomma }}</div>
+        <div style="display:flex;justify-content:flex-end;font-weight:800;font-size:1.2rem;margin-top:1rem;color:var(--primary);">Total: ₦{{ order.total|floatformat:2|intcomma }}</div>
         {% if order.delivery_fee > 0 or order.tax > 0 %}
         <div style="display:flex;justify-content:flex-end;font-size:0.95rem;color:var(--muted);margin-top:0.5rem;">
-            <span style="margin-right:1.5rem;">Items: ₦{{ order.items_total|intcomma }}</span>
-            {% if order.delivery_fee > 0 %}<span style="margin-right:1.5rem;">Delivery: ₦{{ order.delivery_fee|intcomma }}</span>{% endif %}
-            {% if order.tax > 0 %}<span>Tax: ₦{{ order.tax|intcomma }}</span>{% endif %}
+            <span style="margin-right:1.5rem;">Items: ₦{{ order.items_total|floatformat:2|intcomma }}</span>
+            {% if order.delivery_fee > 0 %}<span style="margin-right:1.5rem;">Delivery: ₦{{ order.delivery_fee|floatformat:2|intcomma }}</span>{% endif %}
+            {% if order.tax > 0 %}<span>Tax: ₦{{ order.tax|floatformat:2|intcomma }}</span>{% endif %}
         </div>
         {% endif %}
     </div>
 
     {% if receipt %}
-    <div class="form-section">
+    <div class="form-section" style="margin-bottom:2rem;">
         <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Payment Receipt</h3>
         <p style="color:var(--muted);margin-bottom:1rem;">Uploaded on: {{ receipt.uploaded_at|date:"M d, Y h:i A" }}</p>
         {% if receipt.is_verified %}
@@ -65,11 +119,11 @@
         {% endif %}
 
         {% if receipt.is_verified %}
-        <a href="{% url 'orders:download_invoice' order.pk %}" class="btn btn-primary" style="margin-top:0.75rem;padding:0.7rem 1.5rem;">Download Invoice (Paid)</a>
+        <a href="{% url 'orders:download_invoice' order.pk %}?token={{ order.access_token|urlencode }}" class="btn btn-primary" style="margin-top:0.75rem;padding:0.7rem 1.5rem;">Download Invoice (Paid)</a>
         {% endif %}
 
         {% if not receipt.is_verified %}
-        <form method="post" enctype="multipart/form-data" style="margin-top:1.5rem;">
+        <form method="post" enctype="multipart/form-data" action="{% url 'orders:order_status' order.pk %}?token={{ order.access_token|urlencode }}" style="margin-top:1.5rem;">
             {% csrf_token %}
             <input type="hidden" name="action" value="reupload_receipt">
             <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Re-upload Payment Receipt</label>
@@ -83,7 +137,7 @@
     <div style="background:var(--warning-bg);border:1px solid #ffeeba;padding:1.5rem;border-radius:var(--radius);color:#856404;margin-bottom:2rem;">
         <p style="margin:0;"><strong>No payment receipt uploaded yet.</strong> Please upload proof of payment to verify your order.</p>
     </div>
-    <form method="post" enctype="multipart/form-data" style="margin-bottom:2rem;">
+    <form method="post" enctype="multipart/form-data" action="{% url 'orders:order_status' order.pk %}?token={{ order.access_token|urlencode }}" style="margin-bottom:2rem;">
         {% csrf_token %}
         <input type="hidden" name="action" value="reupload_receipt">
         <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Upload Payment Receipt</label>
@@ -105,9 +159,9 @@
     </div>
     {% endif %}
 
-    <div class="form-section">
+    <div class="form-section" style="margin-bottom:2rem;">
         <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Send a Message to Admin</h3>
-        <form method="post">
+        <form method="post" action="{% url 'orders:order_status' order.pk %}?token={{ order.access_token|urlencode }}">
             {% csrf_token %}
             <input type="hidden" name="action" value="send_reply">
             <label style="display:block;margin-bottom:0.4rem;font-weight:700;color:var(--charcoal);">Your Message:</label>
@@ -117,9 +171,12 @@
         </form>
     </div>
 
-    {% if user.is_authenticated and order.user == request.user and (order.status == "pending" or order.status == "payment_received") %}
+    {% if can_cancel %}
+    <div style="background:var(--warning-bg, #fff3cd);border:1px solid #ffeeba;padding:0.75rem 1rem;border-radius:var(--radius);color:#856404;margin-bottom:1rem;font-size:0.9rem;">
+        <strong>Cancellation policy:</strong> Orders can be cancelled for a full refund while status is Pending or Payment Received. Once preparation begins, cancellation is no longer available.
+    </div>
     <div class="form-section" style="display:inline-block;">
-        <form method="post" action="{% url 'orders:cancel_order' order.pk %}" onsubmit="return confirm('Are you sure you want to cancel this order?');" style="display:inline;">
+        <form method="post" action="{% url 'orders:cancel_order' order.pk %}?token={{ order.access_token|urlencode }}" onsubmit="return showConfirmModal('Are you sure you want to cancel this order?', this);" style="display:inline;">
             {% csrf_token %}
             <button type="submit" class="btn btn-outline" style="color:var(--danger);border-color:var(--danger);padding:0.8rem 1.8rem;">Cancel Order</button>
         </form>

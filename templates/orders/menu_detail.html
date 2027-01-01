@@ -30,7 +30,7 @@
         </div>
         <div>
             <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:0.5rem;">
-                <div class="card-price">₦{{ item.price|intcomma }}</div>
+                <div class="card-price">₦{{ item.price|floatformat:2|intcomma }}</div>
                 {% if item.track_inventory %}
                 <span style="font-size:0.9rem;color:var(--muted);">{% if not item.is_in_stock %}Out of Stock{% else %}{{ item.stock_quantity }} in stock{% endif %}</span>
                 {% endif %}
@@ -51,7 +51,7 @@
                 {% csrf_token %}
                 <input type="hidden" name="item_id" value="{{ item.id }}">
                 <label for="qty-detail" style="font-size:1rem;color:var(--charcoal);display:block;margin-bottom:0.5rem;font-weight:700;">Quantity:</label>
-                <input type="number" name="quantity" value="1" min="1" max="{% if item.track_inventory %}{{ item.stock_quantity }}{% else %}10{% endif %}" id="qty-detail" style="padding:0.8rem;width:100px;border:1px solid var(--border);border-radius:var(--radius);font-size:1rem;margin-bottom:1rem;font-family:inherit;">
+                <input type="number" name="quantity" value="1" min="1" id="qty-detail" style="padding:0.8rem;width:100px;border:1px solid var(--border);border-radius:var(--radius);font-size:1rem;margin-bottom:1rem;font-family:inherit;">
                 <button type="submit" class="btn btn-primary" style="padding:0.9rem 1.8rem;font-size:1rem;">Add to Cart</button>
             </form>
             {% elif not request.user.is_staff %}
