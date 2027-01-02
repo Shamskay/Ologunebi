@@ -216,7 +216,7 @@ class ViewsTest(TestCase):
         self.assertEqual(response.status_code, 302)  # redirects, not staff
 
     def test_admin_dashboard_staff_access(self):
-        staff = User.objects.create_superuser("admin", "admin@test.com", "adminpass123")
+        User.objects.create_superuser("admin", "admin@test.com", "adminpass123")
         self.client.login(username="admin", password="adminpass123")
         response = self.client.get(reverse("orders:admin_dashboard"))
         self.assertEqual(response.status_code, 200)

@@ -13,12 +13,11 @@ from django.core.paginator import Paginator
 from django.contrib.admin.views.decorators import staff_member_required
 from django.db import transaction
 from django.db.models import Count, Sum, Q, Avg
-from django.http import Http404
 from django.utils import timezone
 from django.urls import reverse
 from datetime import timedelta
 from io import BytesIO
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 from django_ratelimit.decorators import ratelimit
 
 from django.core.files.base import ContentFile
@@ -49,17 +48,6 @@ def validate_uploaded_file(uploaded_file, allowed_types, max_size):
         max_mb = max_size / (1024 * 1024)
         return f"File too large. Maximum size is {int(max_mb)}MB."
     return None
-
-
-def get_whatsapp_notification_url(order, message):
-    """Generate a WhatsApp deep link with a pre-filled notification message."""
-    phone = order.customer_phone
-    # Clean phone number: remove spaces, dashes, parentheses
-    phone = "".join(c for c in phone if c.isdigit() or c == "+")
-    if not phone.startswith("+"):
-        phone = "234" + phone.lstrip("0")
-    encoded_message = quote(message)
-    return f"https://wa.me/{phone}?text={encoded_message}"
 
 
 def generate_otp_code():
@@ -175,7 +163,7 @@ def cart_add(request):
     quantity = int(request.POST.get("quantity", 1))
     cart = request.session.get("cart", {})
     try:
-        item = MenuItem.objects.get(id=item_id)
+        MenuItem.objects.get(id=item_id)
     except MenuItem.DoesNotExist:
         messages.error(request, "Item not found.")
         return redirect("orders:menu_list")
@@ -1469,13 +1457,6 @@ def admin_order_detail(request, order_id):
             if new_status in dict(Order.STATUS_CHOICES):
                 order.status = new_status
                 order.save()
-                status_messages = {
-                    "preparing": f"👨‍🍳 Your order #{order.pk} is now being prepared!",
-                    "out_for_delivery": f"🚚 Your order #{order.pk} is out for delivery!",
-                    "delivered": f"✅ Your order #{order.pk} has been delivered. Enjoy your meal!",
-                    "cancelled": f"❌ Your order #{order.pk} has been cancelled.",
-                }
-                status_msg = status_messages.get(new_status, f"Your order #{order.pk} status has been updated to {order.get_status_display()}.")
                 messages.success(request, f"Order #{order.pk} status updated to {order.get_status_display()}.")
                 return redirect("orders:admin_order_detail", order_id=order.pk)
         elif action == "send_message":
