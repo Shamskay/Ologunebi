@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block title %}Enter Access Code - Ologunebi Signature Kitchen{% endblock %}
+
+{% block content %}
+<div class="container" style="max-width: 520px;">
+    <h1 style="color:#8B0000;margin-bottom:1rem;">Enter Access Code</h1>
+    <p style="color:var(--muted);margin-bottom:1.5rem;">
+        Order #{{ order.pk }}. Enter the phone number used for this order and the code we sent.
+    </p>
+
+    <div style="background:#fff;padding:1.5rem;border-radius:8px;box-shadow:0 2px 4px rgba(0,0,0,0.1);">
+        <form method="post" action="{% url 'orders:recover_access' order.pk %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="send_code">
+            <label style="display:block;margin-bottom:0.4rem;font-weight:600;">Phone Number *</label>
+            <input type="tel" name="phone" value="{{ phone }}" class="form-control" placeholder="08012345678" required style="margin-bottom:1rem;">
+            <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;">
+                {% if code_sent %}Send a New Code{% else %}Send Access Code{% endif %}
+            </button>
+        </form>
+    </div>
+
+    {% if code_sent %}
+    <div style="margin-top:1.5rem;background:#eef4ff;border:1px solid #b6d4fe;padding:1rem;border-radius:8px;color:#084298;">
+        <p style="margin:0 0 0.5rem 0;"><strong>Code sent.</strong> We sent it to {{ channel|default:"your phone or email" }}.</p>
+        <p style="margin:0;font-size:0.9rem;">The code expires in {{ otp_minutes }} minutes. Do not share it with anyone.</p>
+    </div>
+
+    <form method="post" action="{% url 'orders:recover_access' order.pk %}" style="margin-top:1.5rem;background:#fff;padding:1.5rem;border-radius:8px;box-shadow:0 2px 4px rgba(0,0,0,0.1);">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="verify_code">
+        <label style="display:block;margin-bottom:0.4rem;font-weight:600;">Phone Number *</label>
+        <input type="tel" name="phone" value="{{ phone }}" class="form-control" placeholder="08012345678" required style="margin-bottom:1rem;">
+        <label style="display:block;margin-bottom:0.4rem;font-weight:600;">Access Code *</label>
+        <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" class="form-control" placeholder="6-digit code" required style="margin-bottom:1rem;">
+        <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;">Verify Access Code</button>
+    </form>
+    {% endif %}
+
+    <p style="margin-top:1rem;text-align:center;">
+        <a href="{% url 'orders:recover_order' %}">Use a different phone number</a>
+    </p>
+</div>
+{% endblock %}

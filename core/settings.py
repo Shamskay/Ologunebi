@@ -219,6 +219,25 @@ EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() in ("true", "1",
 EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL", "False").lower() in ("true", "1", "yes")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER or "noreply@ologunebi.com")
 
+# Order notifications and guest recovery
+ORDER_CONFIRMATION_CHANNELS = os.environ.get(
+    "ORDER_CONFIRMATION_CHANNELS", "email,sms,whatsapp"
+)
+SMS_PROVIDER = os.environ.get("SMS_PROVIDER", "console" if DEBUG else "none")
+TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
+TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
+TWILIO_FROM_NUMBER = os.environ.get("TWILIO_FROM_NUMBER", "")
+SMS_WEBHOOK_URL = os.environ.get("SMS_WEBHOOK_URL", "")
+SMS_WEBHOOK_TOKEN = os.environ.get("SMS_WEBHOOK_TOKEN", "")
+WHATSAPP_ACCESS_TOKEN = os.environ.get("WHATSAPP_ACCESS_TOKEN", "")
+WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
+ORDER_RECOVERY_OTP_EXPIRES_MINUTES = int(
+    os.environ.get("ORDER_RECOVERY_OTP_EXPIRES_MINUTES", "10")
+)
+ORDER_RECOVERY_SESSION_HOURS = int(
+    os.environ.get("ORDER_RECOVERY_SESSION_HOURS", "24")
+)
+
 
 # Security settings for production
 SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT", "False").lower() in (

@@ -1,4 +1,4 @@
-from django.test import TestCase, Client
+from django.test import TestCase, Client, override_settings
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
@@ -7,9 +7,11 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 from django.utils import timezone
+from datetime import timedelta
 
-from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, Review, Invoice, CreditNote
+from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, Review, Invoice, CreditNote, OrderAccessChallenge
 from .views import make_order_token
+from .utils import normalize_phone
 
 
 class CategoryModelTest(TestCase):
@@ -545,6 +547,10 @@ class RefundCancelTests(TestCase):
             f"{reverse('orders:order_status', args=[order.pk])}?{urlencode({'token': token})}"
         )
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response["Cache-Control"],
+            "no-store, no-cache, must-revalidate, max-age=0",
+        )
         content = response.content.decode()
         self.assertIn('data-customer-name="John Doe"', content)
         self.assertIn("function namesMatch(orderName, accountName)", content)
@@ -558,9 +564,20 @@ class RefundCancelTests(TestCase):
         self.assertIn("refund-error-modal-ok", content)
         self.assertIn("showRefundError", content)
         self.assertIn('addEventListener("submit"', content)
+        self.assertNotIn("alert(", content)
         self.assertIn("novalidate", content)
         self.assertIn("function cleanRefundText", content)
         self.assertIn("function hasAsterisk", content)
+        self.assertIn("function clearAsterisk", content)
+        self.assertIn("function clearRefundForm", content)
+        self.assertIn("Clear Form", content)
+        self.assertIn("Saved bank details were incomplete", content)
+        self.assertIn('addEventListener("beforeinput"', content)
+        self.assertIn('addEventListener("paste"', content)
+        self.assertIn("asterisks are never sent", content)
+        self.assertIn('message.indexOf("*")', content)
+        self.assertIn('addEventListener("change"', content)
+        self.assertIn('addEventListener("blur"', content)
         self.assertIn("clearInvalidInputs", content)
         self.assertIn("pageshow", content)
         self.assertIn("accountValid", content)
@@ -590,6 +607,63 @@ class RefundCancelTests(TestCase):
         self.client.post(url, {"refund_note": "Again"})
         order.refresh_from_db()
         self.assertEqual(order.refund_note, "Refunded via transfer")
+
+    def test_admin_mark_refunded_rejects_asterisk_in_bank_name(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        order.refund_bank_name = "Old Bank"
+        order.refund_account_number = "1234567890"
+        order.refund_account_name = "John Doe"
+        order.save()
+        self.client.login(username="staff", password="staffpass123")
+        url = reverse("orders:admin_mark_refunded", args=[order.pk])
+
+        response = self.client.post(url, {
+            "refund_bank_name": "Ste*ling",
+            "refund_account_number": "1234567890",
+            "refund_account_name": "John Doe",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_status, "pending")
+        self.assertEqual(order.refund_bank_name, "Old Bank")
+
+    def test_admin_mark_refunded_rejects_asterisk_in_account_holder_name(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        order.refund_bank_name = "Old Bank"
+        order.refund_account_number = "1234567890"
+        order.refund_account_name = "John Doe"
+        order.save()
+        self.client.login(username="staff", password="staffpass123")
+        url = reverse("orders:admin_mark_refunded", args=[order.pk])
+
+        response = self.client.post(url, {
+            "refund_bank_name": "Old Bank",
+            "refund_account_number": "1234567890",
+            "refund_account_name": "Shams*kay",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_status, "pending")
+        self.assertEqual(order.refund_account_name, "John Doe")
+
+    def test_admin_mark_refunded_rejects_non_10_digit_account_number(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        order.refund_bank_name = "Old Bank"
+        order.refund_account_number = "1234567890"
+        order.refund_account_name = "John Doe"
+        order.save()
+        self.client.login(username="staff", password="staffpass123")
+        url = reverse("orders:admin_mark_refunded", args=[order.pk])
+
+        response = self.client.post(url, {
+            "refund_bank_name": "Old Bank",
+            "refund_account_number": "12345",
+            "refund_account_name": "John Doe",
+        })
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_status, "pending")
+        self.assertEqual(order.refund_account_number, "1234567890")
 
 
 class RefundDocumentTests(TestCase):
@@ -898,7 +972,7 @@ class OrderAccessTests(TestCase):
         self.assertEqual(order.refund_bank_name, "Test Bank")
         self.assertEqual(order.refund_account_number, "1234567890")
 
-    def test_guest_can_view_cancelled_refund_page_with_masked_details(self):
+    def test_guest_can_view_cancelled_refund_page_with_account_endings(self):
         order = self.make_order(status="cancelled", refund_status="pending")
         order.refund_bank_name = "Test Bank"
         order.refund_account_number = "1234567890"
@@ -911,11 +985,31 @@ class OrderAccessTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "******7890")
+        self.assertContains(response, "Account ending 7890")
+        self.assertNotContains(response, "******7890")
         self.assertContains(response, 'id="refund-bank-form"')
         self.assertContains(response, 'form.elements["refund_bank_name"]')
         self.assertContains(response, "Request Refund via WhatsApp")
         self.assertContains(response, "must be exactly 10 digits")
+
+    def test_guest_refund_page_does_not_display_invalid_saved_details(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        order.refund_bank_name = "Old*Bank"
+        order.refund_account_number = "1234567890"
+        order.refund_account_name = "John Doe"
+        order.save()
+        token = make_order_token(order)
+
+        response = self.client.get(
+            f"{reverse('orders:order_status', args=[order.pk])}?{urlencode({'token': token})}"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Saved refund details need correction")
+        self.assertNotContains(response, "Old*Bank")
+        self.assertContains(response, 'name="refund_bank_name" value=""')
+        self.assertContains(response, 'name="refund_account_number" value=""')
+        self.assertContains(response, 'name="refund_account_name" value=""')
 
     def test_guest_can_cancel_with_token_and_restores_stock(self):
         order = self.make_order(status="pending")
@@ -980,3 +1074,182 @@ class OrderAccessTests(TestCase):
         token = make_order_token(order)
         response = self.client.get(f"{url}?{urlencode({'token': token})}")
         self.assertEqual(response.status_code, 200)
+
+
+@override_settings(
+    RATELIMIT_ENABLE=False,
+    DEBUG=True,
+    SMS_PROVIDER="console",
+    ORDER_CONFIRMATION_CHANNELS="email,sms,whatsapp",
+)
+class GuestRecoveryTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.category = Category.objects.create(name="Recovery", slug="recovery")
+        self.item = MenuItem.objects.create(
+            category=self.category,
+            name="Jollof Rice",
+            slug="recovery-jollof",
+            price=Decimal("2500.00"),
+        )
+        self.order = Order.objects.create(
+            customer_name="John Doe",
+            customer_phone="08012345678",
+            customer_email="john@example.com",
+            customer_address="123 Test St",
+            total=Decimal("2500.00"),
+        )
+
+    def test_normalize_phone_formats_nigerian_numbers(self):
+        self.assertEqual(normalize_phone("08012345678"), "+2348012345678")
+        self.assertEqual(normalize_phone("2348012345678"), "+2348012345678")
+        self.assertEqual(normalize_phone("+2348012345678"), "+2348012345678")
+
+    def test_checkout_sends_confirmation_email_with_tokenized_link(self):
+        self.client.post(reverse("orders:cart_add"), {"item_id": self.item.pk, "quantity": 1})
+        with patch("orders.views.send_order_confirmation") as mock_send:
+            response = self.client.post(reverse("orders:checkout"), {
+                "customer_name": "John Doe",
+                "customer_phone": "08012345678",
+                "customer_email": "john@example.com",
+                "customer_address": "123 Test St",
+                "receipt": SimpleUploadedFile("receipt.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(mock_send.called)
+        order = Order.objects.filter(customer_email="john@example.com").order_by("-pk").first()
+        link = mock_send.call_args.args[1]
+        self.assertIn(str(order.pk), link)
+        self.assertIn("token=", link)
+
+    def test_order_status_has_copy_link_and_save_order_options(self):
+        self.order.access_token = make_order_token(self.order)
+        self.order.save()
+        response = self.client.get(
+            f"{reverse('orders:order_status', args=[self.order.pk])}?{urlencode({'token': make_order_token(self.order)})}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Copy Link")
+        self.assertContains(response, "Save / Print Order")
+        self.assertContains(response, 'data-order-link="')
+
+    def test_recover_order_with_single_order_redirects_to_access(self):
+        response = self.client.post(reverse("orders:recover_order"), {"phone": "08012345678"})
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("orders:recover_access", args=[self.order.pk]), response.url)
+
+    def test_recover_order_with_multiple_orders_requires_selection(self):
+        second = Order.objects.create(
+            customer_name="Jane Roe",
+            customer_phone="08012345678",
+            customer_address="456 Test St",
+            total=Decimal("1000.00"),
+        )
+        response = self.client.post(reverse("orders:recover_order"), {"phone": "08012345678"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f"#{self.order.pk}")
+        self.assertContains(response, f"#{second.pk}")
+
+        response = self.client.post(
+            reverse("orders:recover_order"),
+            {"phone": "08012345678", "order_id": str(second.pk)},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("orders:recover_access", args=[second.pk]), response.url)
+
+    def test_send_access_code_creates_challenge_and_sends_code(self):
+        with patch("orders.views.generate_otp_code", return_value="123456"), \
+             patch("orders.notifications.send_sms", return_value=True) as sms_mock, \
+             patch("orders.notifications.send_email", return_value=True), \
+             patch("orders.notifications.send_whatsapp", return_value=True):
+            response = self.client.post(
+                reverse("orders:recover_access", args=[self.order.pk]),
+                {"action": "send_code", "phone": "08012345678"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(sms_mock.called)
+        self.assertEqual(OrderAccessChallenge.objects.filter(order=self.order).count(), 1)
+        self.assertContains(response, "Enter the access code")
+
+    def test_verify_access_code_sets_session_and_opens_order(self):
+        with patch("orders.views.generate_otp_code", return_value="123456"), \
+             patch("orders.notifications.send_sms", return_value=True), \
+             patch("orders.notifications.send_email", return_value=True), \
+             patch("orders.notifications.send_whatsapp", return_value=True):
+            self.client.post(
+                reverse("orders:recover_access", args=[self.order.pk]),
+                {"action": "send_code", "phone": "08012345678"},
+            )
+        response = self.client.post(
+            reverse("orders:recover_access", args=[self.order.pk]),
+            {"action": "verify_code", "phone": "08012345678", "code": "123456"},
+        )
+        self.assertEqual(response.status_code, 302)
+        response = self.client.get(response.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f"Order #{self.order.pk}")
+
+    def test_verify_wrong_access_code_increments_attempts(self):
+        with patch("orders.views.generate_otp_code", return_value="123456"), \
+             patch("orders.notifications.send_sms", return_value=True), \
+             patch("orders.notifications.send_email", return_value=True), \
+             patch("orders.notifications.send_whatsapp", return_value=True):
+            self.client.post(
+                reverse("orders:recover_access", args=[self.order.pk]),
+                {"action": "send_code", "phone": "08012345678"},
+            )
+        response = self.client.post(
+            reverse("orders:recover_access", args=[self.order.pk]),
+            {"action": "verify_code", "phone": "08012345678", "code": "000000"},
+        )
+        self.assertEqual(response.status_code, 200)
+        challenge = OrderAccessChallenge.objects.get(order=self.order)
+        self.assertEqual(challenge.attempts, 1)
+        self.assertContains(response, "incorrect")
+
+    def test_expired_access_code_fails(self):
+        with patch("orders.views.generate_otp_code", return_value="123456"), \
+             patch("orders.notifications.send_sms", return_value=True), \
+             patch("orders.notifications.send_email", return_value=True), \
+             patch("orders.notifications.send_whatsapp", return_value=True):
+            self.client.post(
+                reverse("orders:recover_access", args=[self.order.pk]),
+                {"action": "send_code", "phone": "08012345678"},
+            )
+        challenge = OrderAccessChallenge.objects.get(order=self.order)
+        challenge.expires_at = timezone.now() - timedelta(minutes=1)
+        challenge.save()
+        response = self.client.post(
+            reverse("orders:recover_access", args=[self.order.pk]),
+            {"action": "verify_code", "phone": "08012345678", "code": "123456"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "expired")
+
+    def test_phone_mismatch_does_not_send_access_code(self):
+        response = self.client.post(
+            reverse("orders:recover_access", args=[self.order.pk]),
+            {"action": "send_code", "phone": "09099999999"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(OrderAccessChallenge.objects.filter(order=self.order).count(), 0)
+        self.assertContains(response, "Enter the phone number used for this order")
+
+    def test_recovery_session_does_not_grant_other_order(self):
+        self.client.session[f"order_recovery_{self.order.pk}"] = (
+            timezone.now() + timedelta(hours=1)
+        ).timestamp()
+        self.client.session.save()
+        other = Order.objects.create(
+            customer_name="Jane Roe",
+            customer_phone="08099999999",
+            customer_address="456 Test St",
+            total=Decimal("1000.00"),
+        )
+        response = self.client.get(reverse("orders:order_status", args=[other.pk]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_login_page_has_recovery_link(self):
+        response = self.client.get(reverse("orders:login"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Recover an order")

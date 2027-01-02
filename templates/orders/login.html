@@ -37,6 +37,10 @@
         </form>
     </div>
 
+    <p style="margin-top:1rem;text-align:center;">
+        Forgot your order link? <a href="{% url 'orders:recover_order' %}">Recover an order</a>
+    </p>
+
     <p style="margin-top:1rem;text-align:center;">Don't have an account? <a href="{% url 'orders:register' %}">Register</a></p>
 </div>
 {% endblock %}

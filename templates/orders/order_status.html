@@ -16,6 +16,62 @@
     {% if order.scheduled_for %}
     <p style="color:var(--muted);margin-bottom:2rem;">Scheduled delivery: {{ order.scheduled_for|date:"M d, Y h:i A" }}</p>
     {% endif %}
+
+    <div class="form-section no-print" id="order-link-section" data-order-link="{{ order_link|escape }}" style="margin-bottom:2rem;">
+        <h3 style="color:var(--primary);margin-bottom:0.5rem;font-family:'Playfair Display',Georgia,serif;">Save Your Order</h3>
+        <p style="color:var(--muted);margin-bottom:1rem;">Copy the link to save this order, or print/save it as a PDF.</p>
+        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" style="padding:0.7rem 1.5rem;" onclick="copyOrderLink()">Copy Link</button>
+            <button type="button" class="btn btn-outline" style="padding:0.7rem 1.5rem;" onclick="saveOrder()">Save / Print Order</button>
+        </div>
+        <p id="copy-link-status" role="status" style="margin:0.75rem 0 0 0;font-size:0.9rem;color:var(--muted);"></p>
+    </div>
+
+    <style>
+        @media print {
+            .no-print, .whatsapp-float, header, footer { display: none !important; }
+        }
+    </style>
+    <script>
+        function copyOrderLink() {
+            var section = document.getElementById("order-link-section");
+            var status = document.getElementById("copy-link-status");
+            if (!section) {
+                return;
+            }
+            var link = section.getAttribute("data-order-link") || window.location.href;
+            function copied() {
+                if (status) {
+                    status.textContent = "Link copied. Save it to access your order.";
+                }
+            }
+            function fallback() {
+                var textarea = document.createElement("textarea");
+                textarea.value = link;
+                textarea.style.position = "fixed";
+                textarea.style.opacity = "0";
+                document.body.appendChild(textarea);
+                textarea.select();
+                try {
+                    document.execCommand("copy");
+                    copied();
+                } catch (error) {
+                    window.prompt("Copy this link:", link);
+                }
+                document.body.removeChild(textarea);
+            }
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(link).then(copied).catch(fallback);
+            } else {
+                fallback();
+            }
+        }
+
+        function saveOrder() {
+            window.print();
+        }
+    </script>
+
     {% if order.status == "cancelled" %}
     <div style="background:var(--warning-bg, #fff3cd);border:1px solid #ffeeba;padding:1rem;border-radius:var(--radius);margin-bottom:1.5rem;">
         <strong>Order Cancelled.</strong>
@@ -40,25 +96,32 @@
         <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Refund Bank Details</h3>
         <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">Please provide your bank details for the refund. The account holder name must match the name on your order ({{ order.customer_name }}). Your refund will be processed only after we confirm your payment receipt.</p>
         {% if order.refund_bank_name or order.refund_account_number or order.refund_account_name %}
+        {% if order.refund_details_are_safe %}
         <div style="background:var(--white);border:1px solid var(--border);padding:1rem;border-radius:var(--radius);margin-bottom:1rem;">
             <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Bank:</strong> {{ order.refund_bank_name }}</p>
-            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Account Number:</strong> {{ order.refund_account_masked }}</p>
+            <p style="margin:0 0 0.25rem 0;font-size:0.9rem;"><strong>Account Number:</strong> {% if order.refund_account_last4 %}Account ending {{ order.refund_account_last4 }}{% else %}Not provided{% endif %}</p>
             <p style="margin:0;font-size:0.9rem;"><strong>Account Name:</strong> {{ order.refund_account_name }}</p>
             <p style="margin:0.5rem 0 0 0;font-size:0.85rem;color:var(--muted);">Refund Amount: ₦{{ order.total|floatformat:2|intcomma }}</p>
         </div>
+        {% else %}
+        <div style="background:var(--warning-bg, #fff3cd);border:1px solid #ffeeba;padding:1rem;border-radius:var(--radius);margin-bottom:1rem;color:#856404;">
+            <strong>Saved refund details need correction.</strong> The saved bank details contain invalid characters or an invalid account number, so they were not displayed. Please re-enter correct details below.
+        </div>
+        {% endif %}
         <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">Details already submitted. You can update them below if needed.</p>
         {% endif %}
-<form id="refund-bank-form" method="post" action="{% url 'orders:submit_refund_details' order.pk %}?token={{ order.access_token|urlencode }}" data-customer-name="{{ order.customer_name|escape }}" novalidate>
+<form id="refund-bank-form" method="post" action="{% url 'orders:submit_refund_details' order.pk %}?token={{ order.access_token|urlencode }}" data-customer-name="{{ order.customer_name|escape }}" novalidate aria-describedby="refund-hint">
             {% csrf_token %}
             <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Bank Name:</label>
-            <input type="text" name="refund_bank_name" value="{{ order.refund_bank_name }}" class="form-control" style="margin-bottom:1rem;" autocomplete="off" required>
+            <input type="text" name="refund_bank_name" value="{{ order.refund_bank_name_form }}" class="form-control" style="margin-bottom:1rem;" autocomplete="off" aria-describedby="refund-hint" required>
             <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Account Number:</label>
-            <input type="text" name="refund_account_number" value="{{ order.refund_account_number }}" class="form-control" style="margin-bottom:0.5rem;" autocomplete="off" inputmode="numeric" required>
-            <p style="margin:0 0 1rem 0;font-size:0.85rem;color:var(--muted);">Bank Name and Account Holder Name must not contain asterisks. Account Number must be exactly 10 digits (asterisks are not allowed; spaces are ignored).</p>
+            <input type="text" name="refund_account_number" value="{{ order.refund_account_number_form }}" class="form-control" style="margin-bottom:0.5rem;" autocomplete="off" inputmode="numeric" aria-describedby="refund-hint" required>
+            <p id="refund-hint" style="margin:0 0 1rem 0;font-size:0.85rem;color:var(--muted);">Bank Name and Account Holder Name must not contain asterisks. Account Number must be exactly 10 digits (asterisks are not allowed; spaces are ignored). If an asterisk appears, the field will be cleared and you will need to re-enter it; asterisks are never sent. Use Clear Form to empty the fields.</p>
             <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Account Holder Name:</label>
-            <input type="text" name="refund_account_name" value="{{ order.refund_account_name }}" class="form-control" style="margin-bottom:1rem;" autocomplete="off" required>
+            <input type="text" name="refund_account_name" value="{{ order.refund_account_name_form }}" class="form-control" style="margin-bottom:1rem;" autocomplete="off" aria-describedby="refund-hint" required>
             <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;">Submit Bank Details</button>
             <button type="button" class="btn btn-outline" style="padding:0.8rem 1.8rem;margin-top:0.75rem;color:#25d366;border-color:#25d366;" onclick="requestRefundViaWhatsApp()">Request Refund via WhatsApp</button>
+            <button type="button" class="btn btn-outline" style="padding:0.8rem 1.8rem;margin-top:0.75rem;" onclick="clearRefundForm()">Clear Form</button>
         </form>
     <div id="refund-error-modal" style="display:none;position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.5);align-items:center;justify-content:center;">
         <div role="alertdialog" aria-modal="true" aria-labelledby="refund-error-modal-message" style="background:#fff;border-radius:8px;padding:1.5rem;max-width:420px;width:90%;box-shadow:0 10px 40px rgba(0,0,0,0.3);">
@@ -82,7 +145,7 @@
             var modal = document.getElementById("refund-error-modal");
             var messageEl = document.getElementById("refund-error-modal-message");
             if (!modal || !messageEl) {
-                alert(message);
+                console.warn(message);
                 return;
             }
             messageEl.textContent = message;
@@ -90,6 +153,21 @@
             var okBtn = document.getElementById("refund-error-modal-ok");
             if (okBtn) {
                 okBtn.focus();
+            }
+        }
+
+        function clearRefundForm() {
+            var form = document.getElementById("refund-bank-form");
+            if (!form) {
+                return;
+            }
+            form.elements["refund_bank_name"].value = "";
+            form.elements["refund_account_number"].value = "";
+            form.elements["refund_account_name"].value = "";
+            form.elements["refund_account_name"].setCustomValidity("");
+            var modal = document.getElementById("refund-error-modal");
+            if (modal) {
+                modal.style.display = "none";
             }
         }
 
@@ -166,6 +244,10 @@
                 + "- Account Number: " + account + "\n"
                 + "- Account Name: " + accountName + "\n\n"
                 + "Please verify and process my refund. Thank you.";
+            if (message.indexOf("*") !== -1) {
+                showRefundError("The message contains invalid characters. Please correct your bank details and try again.");
+                return;
+            }
             var url = "https://wa.me/" + phone + "?text=" + encodeURIComponent(message);
             var a = document.createElement("a");
             a.href = url;
@@ -193,14 +275,42 @@
             }
 
             function clearInvalidInputs() {
+                var cleared = false;
                 if (hasAsterisk(bankInput.value)) {
                     bankInput.value = "";
+                    cleared = true;
                 }
                 if (hasAsterisk(nameInput.value)) {
                     nameInput.value = "";
+                    cleared = true;
                 }
                 var account = accountInput.value.replace(/\s+/g, "");
-                accountInput.value = /^\d{10}$/.test(account) ? account : "";
+                if (!/^\d{10}$/.test(account)) {
+                    if (accountInput.value !== "") {
+                        accountInput.value = "";
+                        cleared = true;
+                    }
+                }
+                if (cleared) {
+                    showRefundError("Saved bank details were incomplete or contained invalid characters, so they were cleared. Please re-enter them.");
+                }
+            }
+
+            function clearAsterisk(input) {
+                if (hasAsterisk(input.value)) {
+                    input.value = "";
+                    return true;
+                }
+                return false;
+            }
+
+            function blockAsteriskInsertion(event) {
+                if (event.data && event.data.indexOf("*") !== -1) {
+                    event.preventDefault();
+                    showRefundError("Asterisks are not allowed. Please re-enter this value without an asterisk.");
+                    return true;
+                }
+                return false;
             }
 
             function updateNameValidity() {
@@ -214,13 +324,43 @@
 
             bankInput.addEventListener("input", function () {
                 normalizeTextInput(bankInput);
+                if (clearAsterisk(bankInput)) {
+                    showRefundError("Bank Name must not contain asterisks. Please re-enter it.");
+                }
             });
             nameInput.addEventListener("input", function () {
                 normalizeTextInput(nameInput);
+                if (clearAsterisk(nameInput)) {
+                    showRefundError("Account Holder Name must not contain asterisks. Please re-enter it.");
+                }
                 updateNameValidity();
             });
             accountInput.addEventListener("input", function () {
                 accountInput.value = accountInput.value.replace(/\s+/g, "");
+                if (clearAsterisk(accountInput)) {
+                    showRefundError("Account Number must not contain asterisks. Please re-enter the full 10-digit number.");
+                }
+            });
+            [bankInput, accountInput, nameInput].forEach(function (input) {
+                input.addEventListener("beforeinput", blockAsteriskInsertion);
+                input.addEventListener("paste", function (event) {
+                    var clipboard = event.clipboardData || window.clipboardData;
+                    var text = clipboard ? clipboard.getData("text") : "";
+                    if (text && text.indexOf("*") !== -1) {
+                        event.preventDefault();
+                        showRefundError("Asterisks are not allowed. Please paste the value without an asterisk.");
+                    }
+                });
+                input.addEventListener("change", function () {
+                    if (clearAsterisk(input)) {
+                        showRefundError("Asterisks are not allowed. Please re-enter this value.");
+                    }
+                });
+                input.addEventListener("blur", function () {
+                    if (clearAsterisk(input)) {
+                        showRefundError("Asterisks are not allowed. Please re-enter this value.");
+                    }
+                });
             });
 
             form.addEventListener("submit", function (event) {
@@ -421,6 +561,9 @@
 
     <div style="margin-top:2rem;text-align:center;">
         <a href="{% url 'orders:menu_list' %}" class="btn btn-secondary" style="padding:0.8rem 1.8rem;">Back to Menu</a>
+        <p style="margin-top:1rem;font-size:0.9rem;color:var(--muted);">
+            Lost your order link? <a href="{% url 'orders:recover_order' %}">Recover it with your phone number</a>.
+        </p>
     </div>
 </div>
 {% endblock %}

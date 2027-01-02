@@ -1,3 +1,7 @@
+import secrets
+import logging
+from django.conf import settings
+from django.contrib.auth.hashers import check_password, make_password
 from django.shortcuts import render, get_object_or_404, redirect
 from django.views.decorators.http import require_POST
 from django.contrib import messages
@@ -20,7 +24,9 @@ from django_ratelimit.decorators import ratelimit
 from django.core.files.base import ContentFile
 from django.http import FileResponse, Http404
 
-from .models import Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, OrderMessage, Address, Review, Invoice, CreditNote
+from .models import (Category, MenuItem, Order, OrderItem, PaymentReceipt, PaymentSettings, OrderMessage, Address, Review, Invoice, CreditNote, OrderAccessChallenge)
+from .notifications import send_order_access_code, send_order_confirmation
+from .utils import is_valid_phone, normalize_phone, phone_matches
 
 
 # Image validation constants
@@ -28,6 +34,8 @@ ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/jpg"]
 ALLOWED_RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp", "image/jpg", "application/pdf"]
 MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB
 MAX_RECEIPT_SIZE = 10 * 1024 * 1024  # 10MB
+
+logger = logging.getLogger(__name__)
 
 
 def validate_uploaded_file(uploaded_file, allowed_types, max_size):
@@ -52,6 +60,39 @@ def get_whatsapp_notification_url(order, message):
         phone = "234" + phone.lstrip("0")
     encoded_message = quote(message)
     return f"https://wa.me/{phone}?text={encoded_message}"
+
+
+def generate_otp_code():
+    return f"{secrets.randbelow(1000000):06d}"
+
+
+def _order_recovery_session_key(order_id):
+    return f"order_recovery_{order_id}"
+
+
+def _mark_order_recovered(request, order_id):
+    hours = getattr(settings, "ORDER_RECOVERY_SESSION_HOURS", 24)
+    request.session[_order_recovery_session_key(order_id)] = (
+        timezone.now().timestamp() + hours * 3600
+    )
+
+
+def _has_order_recovery(request, order_id):
+    expires = request.session.get(_order_recovery_session_key(order_id))
+    try:
+        return float(expires) > timezone.now().timestamp()
+    except (TypeError, ValueError):
+        return False
+
+
+def _recover_access_context(order, phone, code_sent, channel=""):
+    return {
+        "order": order,
+        "phone": phone,
+        "code_sent": code_sent,
+        "channel": channel,
+        "otp_minutes": getattr(settings, "ORDER_RECOVERY_OTP_EXPIRES_MINUTES", 10),
+    }
 
 
 def menu_list(request):
@@ -403,7 +444,12 @@ def checkout(request):
         request.session["cart"] = {}
         messages.success(request, f"Order #{order.pk} placed successfully. Please upload your payment receipt if you haven't already.")
         order.access_token = make_order_token(order)
-        return redirect(order_status_url(order))
+        order_link = order_status_url(order)
+        try:
+            send_order_confirmation(order, order_link)
+        except Exception:
+            logger.exception("Could not send order confirmation for order %s", order.pk)
+        return redirect(order_link)
 
     return render(request, "orders/checkout.html", {
         "cart_items": cart_items,
@@ -470,6 +516,148 @@ def order_history(request):
     for order in page_obj:
         order.access_token = make_order_token(order)
     return render(request, "orders/order_history.html", {"orders": page_obj})
+
+
+@ratelimit(key="ip", rate="5/m", block=True)
+def recover_order(request):
+    phone = request.POST.get("phone", "") if request.method == "POST" else ""
+    if request.method != "POST":
+        return render(request, "orders/recover_order.html", {"phone": phone})
+
+    normalized = normalize_phone(phone)
+    if not is_valid_phone(normalized):
+        messages.error(request, "Enter a valid phone number.")
+        return render(request, "orders/recover_order.html", {"phone": phone})
+
+    orders = list(
+        Order.objects.filter(customer_phone_normalized=normalized).order_by("-created_at")
+    )
+    if not orders:
+        messages.info(
+            request,
+            "If that number is on an order, we can send an access code.",
+        )
+        return render(request, "orders/recover_order.html", {"phone": phone})
+
+    selected_order_id = request.POST.get("order_id", "")
+    if selected_order_id:
+        try:
+            selected_order = next(
+                order for order in orders if order.pk == int(selected_order_id)
+            )
+        except (ValueError, StopIteration):
+            messages.error(request, "Choose an order for this phone number.")
+            return render(
+                request,
+                "orders/recover_order.html",
+                {"phone": phone, "orders": orders},
+            )
+        request.session["recovery_phone"] = normalized
+        return redirect("orders:recover_access", order_id=selected_order.pk)
+
+    if len(orders) == 1:
+        request.session["recovery_phone"] = normalized
+        return redirect("orders:recover_access", order_id=orders[0].pk)
+
+    return render(
+        request,
+        "orders/recover_order.html",
+        {"phone": phone, "orders": orders},
+    )
+
+
+@ratelimit(key="ip", rate="10/m", block=True)
+@ratelimit(key="post:phone", rate="5/h", block=True)
+def recover_access(request, order_id):
+    order = get_object_or_404(Order, pk=order_id)
+    phone = request.POST.get("phone", "") or request.session.get("recovery_phone", "")
+    normalized = normalize_phone(phone)
+
+    if request.method == "GET":
+        return render(
+            request,
+            "orders/recover_access.html",
+            _recover_access_context(order, phone, False),
+        )
+
+    if not is_valid_phone(normalized) or not phone_matches(order.customer_phone, normalized):
+        messages.error(request, "Enter the phone number used for this order.")
+        return render(
+            request,
+            "orders/recover_access.html",
+            _recover_access_context(order, phone, False),
+        )
+
+    request.session["recovery_phone"] = normalized
+    action = request.POST.get("action")
+
+    if action == "send_code":
+        order.access_challenges.filter(phone=normalized).delete()
+        code = generate_otp_code()
+        expires_at = timezone.now() + timedelta(
+            minutes=getattr(settings, "ORDER_RECOVERY_OTP_EXPIRES_MINUTES", 10)
+        )
+        challenge = OrderAccessChallenge.objects.create(
+            order=order,
+            phone=normalized,
+            code_hash=make_password(code),
+            expires_at=expires_at,
+        )
+        channel = send_order_access_code(order, code)
+        challenge.channel = channel
+        challenge.save(update_fields=["channel"])
+        if channel:
+            messages.success(request, "Enter the access code we sent.")
+        elif settings.DEBUG:
+            messages.warning(request, f"Development mode: your access code is {code}.")
+        else:
+            messages.error(
+                request,
+                "We could not send the access code. Please contact the kitchen.",
+            )
+        return render(
+            request,
+            "orders/recover_access.html",
+            _recover_access_context(order, phone, True, channel),
+        )
+
+    if action == "verify_code":
+        code = request.POST.get("code", "").strip()
+        challenge = (
+            order.access_challenges.filter(
+                phone=normalized,
+                expires_at__gt=timezone.now(),
+            )
+            .order_by("-created_at")
+            .first()
+        )
+        if not challenge:
+            messages.error(request, "That code has expired. Request a new one.")
+            return render(
+                request,
+                "orders/recover_access.html",
+                _recover_access_context(order, phone, True),
+            )
+
+        challenge.attempts += 1
+        challenge.save(update_fields=["attempts"])
+        if challenge.attempts >= 5 or not check_password(code, challenge.code_hash):
+            messages.error(
+                request,
+                "That code is incorrect or has expired. Please try again.",
+            )
+            return render(
+                request,
+                "orders/recover_access.html",
+                _recover_access_context(order, phone, True),
+            )
+
+        order.access_challenges.filter(phone=normalized).delete()
+        _mark_order_recovered(request, order.id)
+        order.access_token = make_order_token(order)
+        return redirect(order_status_url(order))
+
+    return redirect("orders:recover_access", order_id=order.pk)
 
 
 @login_required
@@ -539,7 +727,8 @@ def get_accessible_order(request, order_id):
     token = request.POST.get("token") or request.GET.get("token")
     is_owner = request.user.is_authenticated and order.user_id == request.user.id
     token_valid = valid_order_token(order, token)
-    if request.user.is_staff or is_owner or token_valid:
+    has_recovery = _has_order_recovery(request, order.id)
+    if request.user.is_staff or is_owner or token_valid or has_recovery:
         order.access_token = make_order_token(order)
         return order
     raise Http404
@@ -611,8 +800,11 @@ def order_status(request, order_id):
         "order_messages": order_messages,
         "credit_note": credit_note,
         "can_cancel": can_cancel,
+        "order_link": request.build_absolute_uri(order_status_url(order)),
     }
-    return render(request, "orders/order_status.html", context)
+    response = render(request, "orders/order_status.html", context)
+    response["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
 
 
 @require_POST
@@ -669,31 +861,41 @@ def cancel_order(request, order_id):
     return redirect(order_status_url(order))
 
 
+def _normalized_refund_details(bank_name, account_number, account_name):
+    bank_name = " ".join((bank_name or "").split())
+    account_number = "".join((account_number or "").split())
+    account_name = " ".join((account_name or "").split())
+
+    if "*" in bank_name:
+        return None, "Bank Name must not contain asterisks. Please correct it and try again."
+    if "*" in account_name:
+        return None, "Account Holder Name must not contain asterisks. Please correct it and try again."
+    if "*" in account_number:
+        return None, "Account Number must not contain asterisks. Please enter the full 10-digit number."
+    if not bank_name or not account_number or not account_name:
+        return None, "All bank details are required."
+    if not account_number.isdigit() or len(account_number) != 10:
+        return None, "Account Number must be a 10-digit number."
+    return (bank_name, account_number, account_name), None
+
+
 @require_POST
 def submit_refund_details(request, order_id):
     order = get_accessible_order(request, order_id)
     if not (order.status == "cancelled" and order.refund_status == "pending"):
         messages.error(request, "This order is not eligible for a refund submission.")
         return redirect(order_status_url(order))
-    bank_name = " ".join(request.POST.get("refund_bank_name", "").split())
-    account_number = "".join(request.POST.get("refund_account_number", "").split())
-    account_name = " ".join(request.POST.get("refund_account_name", "").split())
 
-    if "*" in bank_name:
-        messages.error(request, "Bank Name must not contain asterisks. Please correct it and try again.")
+    details, error = _normalized_refund_details(
+        request.POST.get("refund_bank_name", ""),
+        request.POST.get("refund_account_number", ""),
+        request.POST.get("refund_account_name", ""),
+    )
+    if error:
+        messages.error(request, error)
         return redirect(order_status_url(order))
-    if "*" in account_name:
-        messages.error(request, "Account Holder Name must not contain asterisks. Please correct it and try again.")
-        return redirect(order_status_url(order))
-    if "*" in account_number:
-        messages.error(request, "Account Number must not contain asterisks. Please enter the full 10-digit number.")
-        return redirect(order_status_url(order))
-    if not bank_name or not account_number or not account_name:
-        messages.error(request, "All bank details are required.")
-        return redirect(order_status_url(order))
-    if not account_number.isdigit() or len(account_number) != 10:
-        messages.error(request, "Account Number must be a 10-digit number.")
-        return redirect(order_status_url(order))
+    bank_name, account_number, account_name = details
+
     # Name matching: account holder name must partially match customer name (case-insensitive)
     customer_name = (order.customer_name or "").lower()
     provided_name = account_name.lower()
@@ -768,11 +970,27 @@ def admin_mark_refunded(request, order_id):
             return redirect("orders:admin_order_detail", order_id=order_id)
 
         # Allow admin to override bank details
-        bn = request.POST.get("refund_bank_name", "").strip()
-        an = request.POST.get("refund_account_number", "").strip()
-        aname = request.POST.get("refund_account_name", "").strip()
-        if an and not an.isdigit():
-            messages.error(request, "Account Number must contain only digits.")
+        bn = " ".join(request.POST.get("refund_bank_name", "").split())
+        an = "".join(request.POST.get("refund_account_number", "").split())
+        aname = " ".join(request.POST.get("refund_account_name", "").split())
+        if "*" in bn:
+            messages.error(request, "Bank Name must not contain asterisks. Please correct it and try again.")
+            return redirect("orders:admin_order_detail", order_id=order_id)
+        if "*" in aname:
+            messages.error(request, "Account Holder Name must not contain asterisks. Please correct it and try again.")
+            return redirect("orders:admin_order_detail", order_id=order_id)
+        if "*" in an:
+            messages.error(request, "Account Number must not contain asterisks. Please enter the full 10-digit number.")
+            return redirect("orders:admin_order_detail", order_id=order_id)
+
+        final_bank_name = bn or order.refund_bank_name
+        final_account_number = an or order.refund_account_number
+        final_account_name = aname or order.refund_account_name
+        if "*" in final_bank_name or "*" in final_account_name or "*" in final_account_number:
+            messages.error(request, "The saved refund details contain invalid characters. Please correct them before marking this order as refunded.")
+            return redirect("orders:admin_order_detail", order_id=order_id)
+        if final_account_number and (not final_account_number.isdigit() or len(final_account_number) != 10):
+            messages.error(request, "Account Number must be a 10-digit number.")
             return redirect("orders:admin_order_detail", order_id=order_id)
         if bn:
             order.refund_bank_name = bn

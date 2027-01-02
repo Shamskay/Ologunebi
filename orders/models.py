@@ -2,6 +2,8 @@ from django.db import models
 from django.conf import settings
 from django.utils import timezone
 
+from .utils import normalize_phone
+
 
 class Category(models.Model):
     name = models.CharField(max_length=100, unique=True)
@@ -64,6 +66,7 @@ class Order(models.Model):
     # Guest customer details (required for all orders)
     customer_name = models.CharField(max_length=200)
     customer_phone = models.CharField(max_length=20)
+    customer_phone_normalized = models.CharField(max_length=20, blank=True, default="")
     customer_email = models.EmailField(blank=True)
     customer_address = models.TextField()
 
@@ -98,6 +101,10 @@ class Order(models.Model):
     class Meta:
         ordering = ["-created_at"]
 
+    def save(self, *args, **kwargs):
+        self.customer_phone_normalized = normalize_phone(self.customer_phone)
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"Order #{self.pk} - {self.customer_name}"
 
@@ -115,6 +122,55 @@ class Order(models.Model):
         if len(number) <= 4:
             return "*" * len(number)
         return "*" * (len(number) - 4) + number[-4:]
+
+    @property
+    def refund_account_last4(self):
+        number = self.refund_account_number or ""
+        if len(number) >= 4 and number.isdigit():
+            return number[-4:]
+        return ""
+
+    @property
+    def refund_details_are_safe(self):
+        bank = self.refund_bank_name or ""
+        account = self.refund_account_number or ""
+        name = self.refund_account_name or ""
+        if "*" in bank or "*" in account or "*" in name:
+            return False
+        if account and (not account.isdigit() or len(account) != 10):
+            return False
+        return True
+
+    @property
+    def refund_bank_name_form(self):
+        return self.refund_bank_name if self.refund_details_are_safe else ""
+
+    @property
+    def refund_account_number_form(self):
+        return self.refund_account_number if self.refund_details_are_safe else ""
+
+    @property
+    def refund_account_name_form(self):
+        return self.refund_account_name if self.refund_details_are_safe else ""
+
+
+class OrderAccessChallenge(models.Model):
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="access_challenges")
+    phone = models.CharField(max_length=20)
+    code_hash = models.CharField(max_length=128)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveIntegerField(default=0)
+    channel = models.CharField(max_length=20, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["order", "phone", "expires_at"]),
+        ]
+
+    def __str__(self):
+        return f"Access code for Order #{self.order_id} to {self.phone}"
 
 
 class OrderItem(models.Model):
