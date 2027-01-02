@@ -4,69 +4,106 @@
 {% block title %}{{ item.name }} - Ologunebi Signature Kitchen{% endblock %}
 
 {% block content %}
-<div class="container" style="max-width: 900px;">
+<div class="container" style="max-width: 1080px;">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a href="{% url 'orders:menu_list' %}">Menu</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{{ item.name }}</span>
+    </nav>
+
     <div class="detail-layout">
-        <div class="card">
-            <div class="card-image" style="height: auto; border-radius: var(--radius-lg);">
+        <div class="detail-image-card">
+            <div class="card-image">
                 {% if item.image %}
-                <img src="{{ item.image.url }}" alt="{{ item.name }}" style="width:100%;height:auto;border-radius:var(--radius-lg);">
+                <img src="{{ item.image.url }}" alt="{{ item.name }}">
                 {% else %}
-                <div style="width:100%;height:400px;background:#f7f3ec;display:flex;align-items:center;justify-content:center;color:#999;border-radius:var(--radius-lg);">No image</div>
+                <div class="card-image-no-img">No image</div>
                 {% endif %}
                 {% if item.is_available == False %}
-                <span class="card-badge" style="position:absolute;top:1rem;right:1rem;">Unavailable</span>
+                <span class="card-badge">Unavailable</span>
                 {% elif item.track_inventory %}
                 {% if not item.is_in_stock %}
-                <span class="card-badge" style="position:absolute;top:1rem;right:1rem;background:var(--danger-bg);color:var(--danger);border-color:#f5c6cb;">Out of Stock</span>
+                <span class="card-badge" style="background:var(--danger-bg);color:var(--danger);border-color:#f5c6cb;">Out of Stock</span>
                 {% elif item.stock_quantity <= 5 %}
-                <span class="card-badge" style="position:absolute;top:1rem;right:1rem;background:var(--warning-bg);color:var(--warning);border-color:#ffeeba;">Only {{ item.stock_quantity }} left</span>
+                <span class="card-badge" style="background:var(--warning-bg);color:var(--warning);border-color:#ffeeba;">Only {{ item.stock_quantity }} left</span>
                 {% else %}
-                <span class="card-badge" style="position:absolute;top:1rem;right:1rem;">In Stock</span>
+                <span class="card-badge">In Stock</span>
                 {% endif %}
                 {% else %}
-                <span class="card-badge" style="position:absolute;top:1rem;right:1rem;">Available</span>
+                <span class="card-badge">Available</span>
                 {% endif %}
             </div>
         </div>
-        <div>
-            <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:0.5rem;">
-                <div class="card-price">₦{{ item.price|floatformat:2|intcomma }}</div>
-                {% if item.track_inventory %}
-                <span style="font-size:0.9rem;color:var(--muted);">{% if not item.is_in_stock %}Out of Stock{% else %}{{ item.stock_quantity }} in stock{% endif %}</span>
-                {% endif %}
-                {% if avg_rating %}
-                <div style="display:flex;align-items:center;gap:0.25rem;">
+
+        <div class="detail-content-card">
+            <div class="detail-kicker">
+                <span class="detail-status">{% if item.is_available %}{% if item.is_in_stock %}Available{% else %}Out of stock{% endif %}{% else %}Unavailable{% endif %}</span>
+                <span style="font-size:0.9rem;color:var(--muted);">{{ item.category.name }}</span>
+            </div>
+            <div class="detail-price">₦{{ item.price|floatformat:2|intcomma }}</div>
+            {% if avg_rating %}
+            <div style="display:flex;align-items:center;gap:0.5rem;margin:0.75rem 0 1rem;">
+                <span style="color:var(--accent);font-size:1.2rem;letter-spacing:1px;" aria-label="Rated {{ avg_rating }} out of 5">
                     {% for i in "12345" %}
                     <span style="color:{% if forloop.counter <= avg_rating|floatformat:0 %}var(--accent){% else %}#ddd{% endif %};">★</span>
                     {% endfor %}
-                    <span style="font-size:0.9rem;color:var(--muted);margin-left:0.3rem;">({{ reviews|length }} review{{ reviews|length|pluralize }})</span>
-                </div>
-                {% endif %}
+                </span>
+                <span style="font-size:0.9rem;color:var(--muted);">({{ reviews|length }} review{{ reviews|length|pluralize }})</span>
             </div>
-            {% if item.description %}
-            <div style="margin-bottom:1.5rem;line-height:1.7;color:var(--muted);">{{ item.description }}</div>
             {% endif %}
+            {% if item.description %}
+            <p class="detail-description">{{ item.description }}</p>
+            {% endif %}
+
+            <div class="detail-info-grid">
+                <div class="detail-info"><strong>Category</strong><span>{{ item.category.name }}</span></div>
+                <div class="detail-info"><strong>Availability</strong><span>{% if item.is_available %}{% if item.is_in_stock %}Available{% else %}Out of stock{% endif %}{% else %}Unavailable{% endif %}</span></div>
+                <div class="detail-info"><strong>Price</strong><span>₦{{ item.price|floatformat:2|intcomma }}</span></div>
+                <div class="detail-info"><strong>Reviews</strong><span>{{ reviews|length }} review{{ reviews|length|pluralize }}</span></div>
+            </div>
+
             {% if not request.user.is_staff and item.is_available and item.is_in_stock %}
-            <form method="post" action="{% url 'orders:cart_add' %}">
+            <form method="post" action="{% url 'orders:cart_add' %}" class="add-to-cart">
                 {% csrf_token %}
                 <input type="hidden" name="item_id" value="{{ item.id }}">
-                <label for="qty-detail" style="font-size:1rem;color:var(--charcoal);display:block;margin-bottom:0.5rem;font-weight:700;">Quantity:</label>
-                <input type="number" name="quantity" value="1" min="1" id="qty-detail" style="padding:0.8rem;width:100px;border:1px solid var(--border);border-radius:var(--radius);font-size:1rem;margin-bottom:1rem;font-family:inherit;">
-                <button type="submit" class="btn btn-primary" style="padding:0.9rem 1.8rem;font-size:1rem;">Add to Cart</button>
+                <div class="form-group">
+                    <label for="qty-detail">Quantity</label>
+                    <input type="number" name="quantity" value="1" min="1" id="qty-detail" class="form-control">
+                </div>
+                <button type="submit" class="btn btn-primary">Add to Cart</button>
             </form>
             {% elif not request.user.is_staff %}
-            <p style="color:var(--danger);font-weight:700;margin-bottom:1rem;">Sorry, this item is currently {% if not item.is_available %}unavailable{% else %}out of stock{% endif %}.</p>
+            <p class="alert-warning" style="margin:0 0 1rem;">Sorry, this item is currently {% if not item.is_available %}unavailable{% else %}out of stock{% endif %}.</p>
+            {% else %}
+            <p style="color:var(--muted);margin:0 0 1rem;">Staff view: add-to-cart controls are hidden.</p>
             {% endif %}
-            <p style="margin-top:1.5rem;color:var(--muted);font-size:0.9rem;">Category: <a href="{% url 'orders:menu_list' %}?category={{ item.category.slug }}" style="color:var(--primary);text-decoration:none;font-weight:600;">{{ item.category.name }}</a></p>
+            <p style="margin-top:1rem;color:var(--muted);font-size:0.9rem;">Category: <a href="{% url 'orders:menu_list' %}?category={{ item.category.slug }}">{{ item.category.name }}</a></p>
         </div>
     </div>
 
     <div class="form-section" style="margin-top:2rem;">
-        <h3 style="color:var(--primary);margin-bottom:1rem;font-family:'Playfair Display',Georgia,serif;">Customer Reviews</h3>
+        <h3>Customer Reviews</h3>
+
+        {% if avg_rating %}
+        <div class="review-summary">
+            <div class="review-score">
+                <strong>{{ avg_rating|floatformat:1 }}</strong>
+                <span>out of 5</span>
+            </div>
+            <div>
+                <div class="review-stars" aria-label="Average rating {{ avg_rating }} out of 5">
+                    {% for i in "12345" %}
+                    <span style="color:{% if forloop.counter <= avg_rating|floatformat:0 %}var(--accent){% else %}#ddd{% endif %};">★</span>
+                    {% endfor %}
+                </div>
+                <p style="color:var(--muted);font-size:0.9rem;margin-top:0.35rem;">{{ reviews|length }} review{{ reviews|length|pluralize }} from our community</p>
+            </div>
+        </div>
+        {% endif %}
 
         {% if user.is_authenticated %}
-        <div style="margin-bottom:1.5rem;">
-            <form method="post" action="{% url 'orders:add_review' item.slug %}">
+        <div style="margin:1.5rem 0;">
+            <form method="post" action="{% url 'orders:add_review' item.slug %}" class="auth-form">
                 {% csrf_token %}
                 {% if user_review %}
                 <input type="hidden" name="rating" value="{{ user_review.rating }}">
@@ -98,10 +135,10 @@
         {% if reviews %}
         <div style="margin-top:1.5rem;">
             {% for review in reviews %}
-            <div style="background:var(--white);padding:1rem;border-radius:var(--radius);box-shadow:var(--shadow);border:1px solid var(--border);margin-bottom:0.75rem;">
+            <div class="review-card">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.5rem;">
                     <div>
-                        <strong style="color:var(--charcoal);">{{ review.user.username }}</strong>
+                        <strong class="review-user">{{ review.user.username }}</strong>
                         <span style="color:var(--accent);margin-left:0.5rem;font-size:1.1rem;">
                             {% for i in "12345" %}
                             <span style="color:{% if forloop.counter <= review.rating %}var(--accent){% else %}#ddd{% endif %};">★</span>
@@ -111,7 +148,7 @@
                     <span style="font-size:0.8rem;color:var(--muted);">{{ review.created_at|date:"M d, Y" }}</span>
                 </div>
                 {% if review.comment %}
-                <p style="color:var(--charcoal);margin:0;line-height:1.5;">{{ review.comment }}</p>
+                <p class="review-comment">{{ review.comment }}</p>
                 {% endif %}
             </div>
             {% endfor %}
@@ -121,9 +158,9 @@
         {% endif %}
     </div>
 
-    <div style="margin-top:2rem;text-align:center;">
-        <a href="{% url 'orders:menu_list' %}" class="btn btn-secondary" style="padding:0.8rem 1.8rem;">Back to Menu</a>
-        <a href="{% url 'orders:cart_view' %}" class="btn btn-outline" style="padding:0.8rem 1.8rem;margin-left:0.5rem;">View Cart</a>
+    <div class="page-actions" style="justify-content:center;margin-top:2rem;">
+        <a href="{% url 'orders:menu_list' %}" class="btn btn-secondary">Back to Menu</a>
+        <a href="{% url 'orders:cart_view' %}" class="btn btn-outline">View Cart</a>
     </div>
 
     <script>

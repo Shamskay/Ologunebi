@@ -4,20 +4,57 @@
 {% block title %}Order #{{ order.pk }} - Ologunebi Signature Kitchen{% endblock %}
 
 {% block content %}
-<div class="container" style="max-width: 800px;">
-    <div class="order-header">
-        <h1>Order #{{ order.pk }}</h1>
-        <span class="status-badge status-{{ order.status }}">
-            {{ order.get_status_display }}
-        </span>
+<div class="container" style="max-width: 860px;">
+    <div class="order-hero">
+        <div class="order-header" style="margin:0;">
+            <div>
+                <span class="eyebrow" style="color:#f1d9a9;">Order details</span>
+                <h1>Order #{{ order.pk }}</h1>
+                <p class="order-meta" style="margin:0;">
+                    Placed on: {{ order.created_at|date:"M d, Y h:i A" }}
+                    {% if order.scheduled_for %}
+                    &middot; Scheduled delivery: {{ order.scheduled_for|date:"M d, Y h:i A" }}
+                    {% endif %}
+                </p>
+            </div>
+            <span class="status-badge status-{{ order.status }}">
+                {{ order.get_status_display }}
+            </span>
+        </div>
+
+        {% if order.status != "cancelled" %}
+        <div class="order-progress">
+            <div class="timeline" role="list" aria-label="Order progress">
+                <div class="timeline-step is-complete" role="listitem">
+                    <div class="timeline-dot">1</div>
+                    <span class="timeline-label">Order placed</span>
+                </div>
+                <div class="timeline-step {% if order.status == "pending" %}is-active{% elif order.status == "payment_received" or order.status == "preparing" or order.status == "out_for_delivery" or order.status == "delivered" %}is-complete{% endif %}" role="listitem">
+                    <div class="timeline-dot">2</div>
+                    <span class="timeline-label">Payment received</span>
+                </div>
+                <div class="timeline-step {% if order.status == "preparing" %}is-active{% elif order.status in "out_for_delivery,delivered" %}is-complete{% endif %}" role="listitem">
+                    <div class="timeline-dot">3</div>
+                    <span class="timeline-label">Preparing</span>
+                </div>
+                <div class="timeline-step {% if order.status == "out_for_delivery" %}is-active{% elif order.status == "delivered" %}is-complete{% endif %}" role="listitem">
+                    <div class="timeline-dot">4</div>
+                    <span class="timeline-label">Out for delivery</span>
+                </div>
+                <div class="timeline-step {% if order.status == "delivered" %}is-complete{% endif %}" role="listitem">
+                    <div class="timeline-dot">5</div>
+                    <span class="timeline-label">Delivered</span>
+                </div>
+            </div>
+            <div class="order-help">
+                <p>Questions about your order? Send a message below or chat with us on WhatsApp.</p>
+                <a href="https://wa.me/2347030084980?text=Hello%20Ologunebi%20Signature%20Kitchen%2C%20I%20have%20a%20question%20about%20order%20%23{{ order.pk }}." target="_blank" rel="noopener noreferrer" class="btn btn-gold">Chat on WhatsApp</a>
+            </div>
+        </div>
+        {% endif %}
     </div>
 
-    <p style="color:var(--muted);margin-bottom:2rem;">Placed on: {{ order.created_at|date:"M d, Y h:i A" }}</p>
-    {% if order.scheduled_for %}
-    <p style="color:var(--muted);margin-bottom:2rem;">Scheduled delivery: {{ order.scheduled_for|date:"M d, Y h:i A" }}</p>
-    {% endif %}
-
-    <div class="form-section no-print" id="order-link-section" data-order-link="{{ order_link|escape }}" style="margin-bottom:2rem;">
+    <div class="form-section no-print" id="order-link-section" data-order-link="{{ order_link|escape }}" style="margin-top:1.5rem;margin-bottom:1.5rem;">
         <h3 style="color:var(--primary);margin-bottom:0.5rem;font-family:'Playfair Display',Georgia,serif;">Save Your Order</h3>
         <p style="color:var(--muted);margin-bottom:1rem;">Copy the link to save this order, or print/save it as a PDF.</p>
         <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">

@@ -4,14 +4,19 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0e3b2e">
     <title>{% block title %}Ologunebi Signature Kitchen{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,400;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{% static 'orders/css/style.css' %}">
 </head>
 <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
     <header>
         <div class="container nav">
             <a href="{% url 'orders:menu_list' %}" class="logo">Ologunebi Signature Kitchen</a>
-            <ul class="nav-links">
+            <ul class="nav-links" aria-label="Main navigation">
 {% if user.is_authenticated %}
 {% if user.is_staff %}
 <li><a href="{% url 'orders:admin_dashboard' %}" class="admin-link">Admin Dashboard</a>
@@ -33,7 +38,7 @@
         </div>
     </header>
 
-    <main>
+    <main id="main-content">
         {% block hero %}{% endblock %}
         {% if messages %}
         <div class="messages">
@@ -47,8 +52,36 @@
     </main>
 
     <footer>
-        <div class="container footer-content">
-            <p>&copy; 2026 Ologunebi Signature Kitchen. All rights reserved.</p>
+        <div class="container footer-grid">
+            <div>
+                <a href="{% url 'orders:menu_list' %}" class="footer-brand">Ologunebi Signature Kitchen</a>
+                <p class="footer-about">Signature plates, friendly service, and food made with care. Order ahead, dine in, or let us bring the table to you.</p>
+            </div>
+            <div>
+                <h2 class="footer-heading">Explore</h2>
+                <div class="footer-links">
+                    <a href="{% url 'orders:menu_list' %}">Menu</a>
+                    <a href="{% url 'orders:cart_view' %}">Cart</a>
+                    {% if user.is_authenticated %}
+                    <a href="{% url 'orders:order_history' %}">My Orders</a>
+                    <a href="{% url 'orders:manage_addresses' %}">My Addresses</a>
+                    {% else %}
+                    <a href="{% url 'orders:recover_order' %}">Recover an order</a>
+                    {% endif %}
+                </div>
+            </div>
+            <div>
+                <h2 class="footer-heading">Contact</h2>
+                <div class="footer-contact">
+                    <a href="tel:+2347030084980">Call 0703 008 4980</a>
+                    <a href="https://wa.me/2347030084980?text=Hello%20Ologunebi%20Signature%20Kitchen%2C%20I%20would%20like%20to%20place%20an%20order." target="_blank" rel="noopener noreferrer">Chat on WhatsApp</a>
+                    <p>Prices in Nigerian Naira (₦).</p>
+                </div>
+            </div>
+        </div>
+        <div class="container footer-bottom">
+            <p>&copy; {% now "Y" %} Ologunebi Signature Kitchen. All rights reserved.</p>
+            <p>Made with care, served with pride.</p>
         </div>
     </footer>
 

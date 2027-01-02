@@ -4,92 +4,107 @@
 {% block title %}Cart - Ologunebi Signature Kitchen{% endblock %}
 
 {% block content %}
-<div class="container" style="max-width: 800px;">
-    <div class="section-header">
-        <h2>Your Cart</h2>
-        <p>Review your order before checkout.</p>
+<div class="container">
+    <div class="page-intro">
+        <span class="eyebrow">Your basket</span>
+        <h1>Your cart</h1>
+        <p>Review your selection, adjust quantities, and move to checkout when you're ready.</p>
     </div>
 
     {% if cart_items %}
-    {% if not all_in_stock %}
-    <div style="background:var(--warning-bg);border:1px solid #ffeeba;padding:1rem;border-radius:var(--radius);color:#856404;margin-bottom:1.5rem;">
-        <strong>Some items are out of stock:</strong> {{ out_of_stock_items }}
-    </div>
-    {% endif %}
-    <form method="post" action="{% url 'orders:cart_update' %}" onsubmit="return validateCartUpdate(this)">
-        {% csrf_token %}
-        <div class="table-responsive">
-        <table class="cart-table" style="width:100%;border-collapse:collapse;">
-            <thead>
-                <tr style="border-bottom:2px solid var(--primary);">
-                    <th style="text-align:left;padding:1rem;">Item</th>
-                    <th style="text-align:center;padding:1rem;">Price</th>
-                    <th style="text-align:center;padding:1rem;">Qty</th>
-                    <th style="text-align:right;padding:1rem;">Subtotal</th>
-                    <th style="text-align:center;padding:1rem;">Action</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for entry in cart_items %}
-                <tr style="border-bottom:1px solid var(--border);">
-                    <td style="padding:1rem;text-align:left;">
-                        <div style="font-weight:700;">{{ entry.item.name }}</div>
-                        {% if entry.item.track_inventory %}
-                        <div style="font-size:0.8rem;color:{% if entry.is_in_stock %}var(--muted){% else %}var(--danger){% endif %};">
-                            {% if not entry.is_in_stock %}
-                            Out of Stock
-                            {% else %}
-                            {{ entry.stock_quantity }} in stock
-                            {% endif %}
-                        </div>
-                        {% endif %}
-                    </td>
-                    <td style="padding:1rem;text-align:center;">₦{{ entry.item.price|floatformat:2|intcomma }}</td>
-                    <td style="padding:1rem;text-align:center;">
-                        <input type="number" name="quantity-{{ entry.item.id }}" value="{{ entry.quantity }}" min="0" data-itemid="{{ entry.item.id }}" style="width:60px;padding:0.5rem;border:1px solid var(--border);border-radius:var(--radius);font-size:0.9rem;">
-                        <input type="hidden" name="item_id" value="{{ entry.item.id }}">
-                    </td>
-                    <td style="padding:1rem;text-align:right; font-weight:bold;">₦{{ entry.subtotal|floatformat:2|intcomma }}</td>
-                    <td style="padding:1rem;text-align:center;">
-                        <button type="submit" form="remove-{{ entry.item.id }}" class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger);">Remove</button>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+    <div class="cart-layout">
+        <div class="cart-main">
+            <form method="post" action="{% url 'orders:cart_update' %}" onsubmit="return validateCartUpdate(this)">
+                {% csrf_token %}
+                {% if not all_in_stock %}
+                <div class="alert-warning" style="margin-bottom:1.25rem;">
+                    <strong>Some items are out of stock:</strong> {{ out_of_stock_items }}
+                </div>
+                {% endif %}
+
+                <div class="table-responsive">
+                    <table class="cart-table">
+                        <thead>
+                            <tr>
+                                <th>Item</th>
+                                <th>Price</th>
+                                <th>Qty</th>
+                                <th style="text-align:right;">Subtotal</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for entry in cart_items %}
+                            <tr>
+                                <td>
+                                    <div class="cart-item-name">{{ entry.item.name }}</div>
+                                    {% if entry.item.track_inventory %}
+                                    <div style="font-size:0.8rem;color:{% if entry.is_in_stock %}var(--muted){% else %}var(--danger){% endif %};">
+                                        {% if not entry.is_in_stock %}
+                                        Out of Stock
+                                        {% else %}
+                                        {{ entry.stock_quantity }} in stock
+                                        {% endif %}
+                                    </div>
+                                    {% endif %}
+                                </td>
+                                <td>₦{{ entry.item.price|floatformat:2|intcomma }}</td>
+                                <td>
+                                    <input type="number" name="quantity-{{ entry.item.id }}" value="{{ entry.quantity }}" min="0" class="cart-qty" data-itemid="{{ entry.item.id }}" aria-label="Quantity for {{ entry.item.name }}">
+                                    <input type="hidden" name="item_id" value="{{ entry.item.id }}">
+                                </td>
+                                <td style="text-align:right;font-weight:700;">₦{{ entry.subtotal|floatformat:2|intcomma }}</td>
+                                <td>
+                                    <button type="submit" form="remove-{{ entry.item.id }}" class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger);">Remove</button>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="cart-actions">
+                    <button type="submit" class="btn btn-primary">Update Cart</button>
+                    <button type="button" class="btn btn-outline" style="color:var(--danger);border-color:var(--danger);" onclick="showConfirmModal('Clear entire cart?', document.getElementById('clear-form'))">Clear Cart</button>
+                    <button type="button" class="btn btn-outline" style="color:#25d366;border-color:#25d366;" onclick="orderViaWhatsApp()">Order via WhatsApp</button>
+                </div>
+            </form>
+
+            <form id="clear-form" method="post" action="{% url 'orders:cart_clear' %}" style="display:none;">
+                {% csrf_token %}
+            </form>
+            {% for entry in cart_items %}
+            <form id="remove-{{ entry.item.id }}" method="post" action="{% url 'orders:cart_remove' %}" style="display:none;">
+                {% csrf_token %}
+                <input type="hidden" name="item_id" value="{{ entry.item.id }}">
+            </form>
+            {% endfor %}
         </div>
 
-        <div style="display:flex;justify-content:flex-end;margin-bottom:1.5rem;">
-            <div style="text-align:right;">
-                <div style="font-size:0.95rem;color:var(--muted);">Items Total: ₦{{ cart_total|floatformat:2|intcomma }}</div>
+        <aside class="cart-summary" aria-label="Order summary">
+            <h2>Order summary</h2>
+            <div class="summary-list">
+                <div class="summary-row"><span>Items total</span><span>₦{{ cart_total|floatformat:2|intcomma }}</span></div>
                 {% if delivery_fee > 0 %}
-                <div style="font-size:0.95rem;color:var(--muted);">Delivery Fee: ₦{{ delivery_fee|floatformat:2|intcomma }}</div>
+                <div class="summary-row"><span>Delivery fee</span><span>₦{{ delivery_fee|floatformat:2|intcomma }}</span></div>
                 {% endif %}
                 {% if tax > 0 %}
-                <div style="font-size:0.95rem;color:var(--muted);">Tax: ₦{{ tax|floatformat:2|intcomma }}</div>
+                <div class="summary-row"><span>Tax</span><span>₦{{ tax|floatformat:2|intcomma }}</span></div>
                 {% endif %}
-                <div style="font-size:1.4rem;font-weight:800;margin-top:0.25rem;color:var(--primary);" id="cart-grand-total">Grand Total: ₦{{ grand_total|floatformat:2|intcomma }}</div>
+                <div class="summary-row is-total" id="cart-grand-total"><span>Grand Total</span><span>₦{{ grand_total|floatformat:2|intcomma }}</span></div>
             </div>
-        </div>
-
-        <div style="display:flex;gap:0.75rem;margin-bottom:2rem;flex-wrap:wrap;">
-            <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;font-size:1rem;">Update Cart</button>
-            <button type="button" class="btn btn-outline" style="padding:0.8rem 1.8rem;font-size:1rem;color:var(--danger);border-color:var(--danger);" onclick="showConfirmModal('Clear entire cart?', document.getElementById('clear-form'))">Clear Cart</button>
-            <a href="{% url 'orders:checkout' %}" class="btn btn-primary" style="padding:0.8rem 1.8rem;font-size:1rem;margin-left:auto;">Proceed to Checkout</a>
-            <button type="button" class="btn btn-outline" style="padding:0.8rem 1.8rem;font-size:1rem;color:#25d366;border-color:#25d366;margin-left:0.5rem;" onclick="orderViaWhatsApp()">Order via WhatsApp</button>
-        </div>
-    </form>
-    <form id="clear-form" method="post" action="{% url 'orders:cart_clear' %}" style="display:none;">
-        {% csrf_token %}
-    </form>
-    {% for entry in cart_items %}
-    <form id="remove-{{ entry.item.id }}" method="post" action="{% url 'orders:cart_remove' %}" style="display:none;">
-        {% csrf_token %}
-        <input type="hidden" name="item_id" value="{{ entry.item.id }}">
-    </form>
-    {% endfor %}
+            <p class="summary-note">Prices include applicable taxes and delivery charges shown above.</p>
+            <a href="{% url 'orders:checkout' %}" class="btn btn-gold" style="width:100%;">Proceed to Checkout</a>
+            <button type="button" class="btn btn-outline" style="width:100%;margin-top:0.75rem;" onclick="orderViaWhatsApp()">Order via WhatsApp</button>
+            <div class="cart-secure">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3Z"/><path d="M9 12l2 2 4-4"/></svg>
+                Checkout is reviewed before your order is created.
+            </div>
+        </aside>
+    </div>
     {% else %}
     <div class="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 7h12l-1 13H7L6 7Z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/></svg>
         <p>Your cart is empty.</p>
         <a href="{% url 'orders:menu_list' %}" class="btn btn-primary">Browse Menu</a>
     </div>
@@ -106,8 +121,8 @@
             var cartItems = document.querySelectorAll('.cart-table tbody tr');
             var total = 0;
             cartItems.forEach(function(row) {
-                var nameEl = row.querySelector('div[style*="font-weight:700"]');
-                var qtyEl = row.querySelector('input[type="number"]');
+                var nameEl = row.querySelector('.cart-item-name');
+                var qtyEl = row.querySelector('.cart-qty');
                 var priceEl = row.querySelector('td:nth-child(2)');
                 if (!nameEl || !qtyEl || !priceEl) return;
                 var name = nameEl.innerText.trim();
