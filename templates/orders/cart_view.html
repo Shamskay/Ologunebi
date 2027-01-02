@@ -68,7 +68,7 @@
                 {% if tax > 0 %}
                 <div style="font-size:0.95rem;color:var(--muted);">Tax: ₦{{ tax|floatformat:2|intcomma }}</div>
                 {% endif %}
-                <div style="font-size:1.4rem;font-weight:800;margin-top:0.25rem;color:var(--primary);">Grand Total: ₦{{ grand_total|floatformat:2|intcomma }}</div>
+                <div style="font-size:1.4rem;font-weight:800;margin-top:0.25rem;color:var(--primary);" id="cart-grand-total">Grand Total: ₦{{ grand_total|floatformat:2|intcomma }}</div>
             </div>
         </div>
 
@@ -95,39 +95,40 @@
     </div>
     {% endif %}
 </div>
+    <script>
+        function validateCartUpdate(form) {
+            return true;
+        }
+
+        function orderViaWhatsApp() {
+            var phone = "2347030084980";
+            var message = "Hello Ologunebi Signature Kitchen,\n\nI would like to place an order:\n";
+            var cartItems = document.querySelectorAll('.cart-table tbody tr');
+            var total = 0;
+            cartItems.forEach(function(row) {
+                var nameEl = row.querySelector('div[style*="font-weight:700"]');
+                var qtyEl = row.querySelector('input[type="number"]');
+                var priceEl = row.querySelector('td:nth-child(2)');
+                if (!nameEl || !qtyEl || !priceEl) return;
+                var name = nameEl.innerText.trim();
+                var qty = parseInt(qtyEl.value, 10) || 0;
+                if (qty <= 0) return;
+                var priceText = priceEl.innerText.replace('₦', '').replace(/,/g, '').trim();
+                var price = parseFloat(priceText) || 0;
+                var subtotal = price * qty;
+                total += subtotal;
+                message += "- " + name + " x " + qty + " - ₦" + subtotal.toLocaleString() + "\n";
+            });
+            var grandTotalEl = document.getElementById("cart-grand-total");
+            if (grandTotalEl) {
+                total = parseFloat(grandTotalEl.innerText.replace(/[^\d.]/g, "")) || total;
+            }
+            message += "\nGrand Total: ₦" + total.toLocaleString() + ".\n\nPlease confirm availability and delivery time.";
+            var url = "https://wa.me/" + phone + "?text=" + encodeURIComponent(message);
+            var newWindow = window.open(url, "_blank");
+            if (!newWindow) {
+                window.location.href = url;
+            }
+        }
+    </script>
 {% endblock %}
-
-<script>
-    function validateCartUpdate(form) {
-        return true;
-    }
-
-    function orderViaWhatsApp() {
-        var phone = "2347030084980";
-        var message = "Hello Ologunebi Signature Kitchen,%0A%0AI would like to place an order:%0A";
-        var cartItems = document.querySelectorAll('.cart-table tbody tr');
-        var total = 0;
-        cartItems.forEach(function(row) {
-            var nameEl = row.querySelector('div[style*="font-weight:700"]');
-            var qtyEl = row.querySelector('input[type="number"]');
-            var priceEl = row.querySelector('td:nth-child(2)');
-            if (!nameEl || !qtyEl || !priceEl) return;
-            var name = nameEl.innerText.trim();
-            var qty = parseInt(qtyEl.value) || 0;
-            var priceText = priceEl.innerText.replace('₦', '').replace(/,/g, '').trim();
-            var price = parseFloat(priceText) || 0;
-            var subtotal = price * qty;
-            total += subtotal;
-            message += "- " + name + " x " + qty + " - ₦" + subtotal.toLocaleString() + "%0A";
-        });
-        message += "%0AGrand Total: ₦" + total.toLocaleString() + ".%0A%0APlease confirm availability and delivery time.";
-        var url = "https://wa.me/" + phone + "?text=" + encodeURIComponent(message);
-        var a = document.createElement("a");
-        a.href = url;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-    }
-</script>

@@ -48,40 +48,116 @@
         </div>
         <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">Details already submitted. You can update them below if needed.</p>
         {% endif %}
-<form id="refund-bank-form" method="post" action="{% url 'orders:submit_refund_details' order.pk %}?token={{ order.access_token|urlencode }}">
+<form id="refund-bank-form" method="post" action="{% url 'orders:submit_refund_details' order.pk %}?token={{ order.access_token|urlencode }}" data-customer-name="{{ order.customer_name|escape }}" novalidate>
             {% csrf_token %}
             <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Bank Name:</label>
-            <input type="text" name="refund_bank_name" value="{{ order.refund_bank_name }}" class="form-control" style="margin-bottom:1rem;" required>
+            <input type="text" name="refund_bank_name" value="{{ order.refund_bank_name }}" class="form-control" style="margin-bottom:1rem;" autocomplete="off" required>
             <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Account Number:</label>
-            <input type="text" name="refund_account_number" value="{{ order.refund_account_number }}" class="form-control" style="margin-bottom:0.5rem;" required>
-            <p style="margin:0 0 1rem 0;font-size:0.85rem;color:var(--muted);">Account Number must contain only digits (no asterisks or spaces).</p>
+            <input type="text" name="refund_account_number" value="{{ order.refund_account_number }}" class="form-control" style="margin-bottom:0.5rem;" autocomplete="off" inputmode="numeric" required>
+            <p style="margin:0 0 1rem 0;font-size:0.85rem;color:var(--muted);">Bank Name and Account Holder Name must not contain asterisks. Account Number must be exactly 10 digits (asterisks are not allowed; spaces are ignored).</p>
             <label style="display:block;margin-bottom:0.5rem;font-weight:700;color:var(--charcoal);">Account Holder Name:</label>
-            <input type="text" name="refund_account_name" value="{{ order.refund_account_name }}" class="form-control" style="margin-bottom:1rem;" required>
+            <input type="text" name="refund_account_name" value="{{ order.refund_account_name }}" class="form-control" style="margin-bottom:1rem;" autocomplete="off" required>
             <button type="submit" class="btn btn-primary" style="padding:0.8rem 1.8rem;">Submit Bank Details</button>
             <button type="button" class="btn btn-outline" style="padding:0.8rem 1.8rem;margin-top:0.75rem;color:#25d366;border-color:#25d366;" onclick="requestRefundViaWhatsApp()">Request Refund via WhatsApp</button>
         </form>
+    <div id="refund-error-modal" style="display:none;position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.5);align-items:center;justify-content:center;">
+        <div role="alertdialog" aria-modal="true" aria-labelledby="refund-error-modal-message" style="background:#fff;border-radius:8px;padding:1.5rem;max-width:420px;width:90%;box-shadow:0 10px 40px rgba(0,0,0,0.3);">
+            <p id="refund-error-modal-message" style="margin:0 0 1.25rem 0;font-size:1rem;color:#333;"></p>
+            <div style="display:flex;gap:0.75rem;justify-content:flex-end;">
+                <button id="refund-error-modal-ok" type="button" style="padding:0.6rem 1.2rem;border:none;background:#2563eb;color:#fff;border-radius:6px;cursor:pointer;">OK</button>
+            </div>
+        </div>
+    </div>
     </div>
     <script>
-        function requestRefundViaWhatsApp() {
+        function cleanRefundText(value) {
+            return (value || "").replace(/\s+/g, " ").trim();
+        }
+
+        function hasAsterisk(value) {
+            return (value || "").indexOf("*") !== -1;
+        }
+
+        function showRefundError(message) {
+            var modal = document.getElementById("refund-error-modal");
+            var messageEl = document.getElementById("refund-error-modal-message");
+            if (!modal || !messageEl) {
+                alert(message);
+                return;
+            }
+            messageEl.textContent = message;
+            modal.style.display = "flex";
+            var okBtn = document.getElementById("refund-error-modal-ok");
+            if (okBtn) {
+                okBtn.focus();
+            }
+        }
+
+        function namesMatch(orderName, accountName) {
+            var customer = (orderName || "").trim().toLowerCase();
+            var provided = (accountName || "").trim().toLowerCase();
+            if (!customer || !provided) {
+                return false;
+            }
+            return provided.indexOf(customer) !== -1 || customer.indexOf(provided) !== -1;
+        }
+
+        function getRefundFormValues() {
             var form = document.getElementById("refund-bank-form");
-            if (!form || !form.checkValidity()) {
-                if (form) {
-                    form.reportValidity();
-                }
+            if (!form) {
+                return null;
+            }
+            var bank = cleanRefundText(form.elements["refund_bank_name"].value);
+            var accountName = cleanRefundText(form.elements["refund_account_name"].value);
+            var rawAccount = form.elements["refund_account_number"].value.replace(/\s+/g, "");
+            var account = rawAccount;
+            return {
+                form: form,
+                bank: bank,
+                account: account,
+                accountName: accountName,
+                bankValid: !hasAsterisk(bank),
+                accountNameValid: !hasAsterisk(accountName),
+                accountValid: /^\d{10}$/.test(account)
+            };
+        }
+
+        function requestRefundViaWhatsApp() {
+            var values = getRefundFormValues();
+            if (!values) {
                 return;
             }
-            var bank = form.elements["refund_bank_name"].value.trim();
-            var account = form.elements["refund_account_number"].value.trim();
-            var accountName = form.elements["refund_account_name"].value.trim();
-            if (!bank || !account || !accountName) {
-                alert("Please fill in your bank details before requesting a refund via WhatsApp.");
+            if (!values.bank || !values.account || !values.accountName) {
+                showRefundError("Please fill in your bank details before requesting a refund via WhatsApp.");
                 return;
             }
-            if (!/^\d+$/.test(account)) {
-                alert("Account Number must contain only digits. Please correct it before requesting a refund via WhatsApp.");
-                form.elements["refund_account_number"].focus();
+            if (!values.bankValid) {
+                showRefundError("Bank Name must not contain asterisks. Please correct it before requesting a refund via WhatsApp.");
+                values.form.elements["refund_bank_name"].focus();
                 return;
             }
+            if (!values.accountNameValid) {
+                showRefundError("Account Holder Name must not contain asterisks. Please correct it before requesting a refund via WhatsApp.");
+                values.form.elements["refund_account_name"].focus();
+                return;
+            }
+            if (!values.accountValid) {
+                showRefundError("Account Number must be exactly 10 digits with no asterisks or missing digits. Please correct it before requesting a refund via WhatsApp.");
+                values.form.elements["refund_account_number"].focus();
+                return;
+            }
+            var orderName = values.form.getAttribute("data-customer-name") || "";
+            if (!namesMatch(orderName, values.accountName)) {
+                showRefundError("Account holder name must match the name used when placing the order (" + orderName + "). Please correct the account holder name and try again.");
+                values.form.elements["refund_account_name"].focus();
+                return;
+            }
+            values.form.elements["refund_bank_name"].value = values.bank;
+            values.form.elements["refund_account_number"].value = values.account;
+            values.form.elements["refund_account_name"].value = values.accountName;
+            var bank = values.bank;
+            var account = values.account;
+            var accountName = values.accountName;
             var phone = "2347030084980";
             var message = "Hello Ologunebi Signature Kitchen,\n\n"
                 + "I would like to request a refund for Order #{{ order.pk }}.\n\n"
@@ -99,6 +175,117 @@
             a.click();
             document.body.removeChild(a);
         }
+
+        (function () {
+            var form = document.getElementById("refund-bank-form");
+            if (!form) {
+                return;
+            }
+            var bankInput = form.elements["refund_bank_name"];
+            var accountInput = form.elements["refund_account_number"];
+            var nameInput = form.elements["refund_account_name"];
+
+            function normalizeTextInput(input) {
+                var cleaned = cleanRefundText(input.value);
+                if (cleaned !== input.value) {
+                    input.value = cleaned;
+                }
+            }
+
+            function clearInvalidInputs() {
+                if (hasAsterisk(bankInput.value)) {
+                    bankInput.value = "";
+                }
+                if (hasAsterisk(nameInput.value)) {
+                    nameInput.value = "";
+                }
+                var account = accountInput.value.replace(/\s+/g, "");
+                accountInput.value = /^\d{10}$/.test(account) ? account : "";
+            }
+
+            function updateNameValidity() {
+                var orderName = form.getAttribute("data-customer-name") || "";
+                if (nameInput.value.trim() && !namesMatch(orderName, nameInput.value)) {
+                    nameInput.setCustomValidity("Account holder name must match the name used when placing the order (" + orderName + ").");
+                } else {
+                    nameInput.setCustomValidity("");
+                }
+            }
+
+            bankInput.addEventListener("input", function () {
+                normalizeTextInput(bankInput);
+            });
+            nameInput.addEventListener("input", function () {
+                normalizeTextInput(nameInput);
+                updateNameValidity();
+            });
+            accountInput.addEventListener("input", function () {
+                accountInput.value = accountInput.value.replace(/\s+/g, "");
+            });
+
+            form.addEventListener("submit", function (event) {
+                var bank = bankInput.value.trim();
+                var account = accountInput.value.replace(/\s+/g, "");
+                var accountName = nameInput.value.trim();
+                if (!bank || !account || !accountName) {
+                    event.preventDefault();
+                    showRefundError("Please fill in all bank details before submitting.");
+                    if (!bank) bankInput.focus();
+                    else if (!account) accountInput.focus();
+                    else nameInput.focus();
+                    return;
+                }
+                if (bank.indexOf("*") !== -1) {
+                    event.preventDefault();
+                    showRefundError("Bank Name must not contain asterisks. Please correct it before submitting.");
+                    bankInput.focus();
+                    return;
+                }
+                if (accountName.indexOf("*") !== -1) {
+                    event.preventDefault();
+                    showRefundError("Account Holder Name must not contain asterisks. Please correct it before submitting.");
+                    nameInput.focus();
+                    return;
+                }
+                if (!/^\d{10}$/.test(account)) {
+                    event.preventDefault();
+                    showRefundError("Account Number must be exactly 10 digits. Please correct it before submitting.");
+                    accountInput.focus();
+                    accountInput.select();
+                    return;
+                }
+                if (!namesMatch(form.getAttribute("data-customer-name") || "", accountName)) {
+                    event.preventDefault();
+                    showRefundError("Account holder name must match the name used when placing the order (" + (form.getAttribute("data-customer-name") || "") + "). Please correct the account holder name and try again.");
+                    nameInput.focus();
+                    return;
+                }
+            });
+
+            normalizeTextInput(bankInput);
+            normalizeTextInput(nameInput);
+            clearInvalidInputs();
+            updateNameValidity();
+
+            window.addEventListener("load", clearInvalidInputs);
+            window.addEventListener("pageshow", clearInvalidInputs);
+        })();
+
+        (function () {
+            var modal = document.getElementById("refund-error-modal");
+            var okBtn = document.getElementById("refund-error-modal-ok");
+            if (!modal || !okBtn) {
+                return;
+            }
+            okBtn.addEventListener("click", function () {
+                modal.style.display = "none";
+            });
+            modal.addEventListener("click", function (event) {
+                if (event.target === modal) {
+                    modal.style.display = "none";
+                }
+            });
+        })();
     </script>
     {% endif %}
     <div class="form-section">

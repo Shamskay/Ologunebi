@@ -229,6 +229,27 @@ class ViewsTest(TestCase):
         self.assertTrue(Review.objects.filter(menu_item=self.item, user=self.user).exists())
 
 
+class CartTemplateTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.category = Category.objects.create(name="Cart", slug="cart")
+        self.item = MenuItem.objects.create(
+            category=self.category, name="Jollof Rice", slug="cart-jollof", price=Decimal("2500.00")
+        )
+        session = self.client.session
+        session["cart"] = {str(self.item.pk): 2}
+        session.save()
+
+    def test_cart_renders_whatsapp_script_inside_page(self):
+        response = self.client.get(reverse("orders:cart_view"))
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn("function orderViaWhatsApp()", content)
+        self.assertIn("function validateCartUpdate(form)", content)
+        self.assertIn('id="cart-grand-total"', content)
+        self.assertIn("wa.me/2347030084980", content)
+
+
 class RefundCancelTests(TestCase):
     def setUp(self):
         self.owner = User.objects.create_user(username="owner", password="ownerpass123")
@@ -428,6 +449,122 @@ class RefundCancelTests(TestCase):
         order.refresh_from_db()
         self.assertEqual(order.refund_bank_name, "")
         self.assertEqual(order.refund_account_number, "")
+
+    def test_refund_rejects_short_account_number(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        token = make_order_token(order)
+        url = f"{reverse('orders:submit_refund_details', args=[order.pk])}?{urlencode({'token': token})}"
+        response = self.client.post(url, {
+            "refund_bank_name": "Test Bank",
+            "refund_account_number": "200215055",
+            "refund_account_name": "John Doe",
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_bank_name, "")
+        self.assertEqual(order.refund_account_number, "")
+        self.assertEqual(order.refund_account_name, "")
+        self.assertContains(response, "10-digit")
+
+    def test_refund_rejects_account_number_with_asterisk(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        token = make_order_token(order)
+        url = f"{reverse('orders:submit_refund_details', args=[order.pk])}?{urlencode({'token': token})}"
+        response = self.client.post(url, {
+            "refund_bank_name": "Test Bank",
+            "refund_account_number": "2002*15055",
+            "refund_account_name": "John Doe",
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_bank_name, "")
+        self.assertEqual(order.refund_account_number, "")
+        self.assertEqual(order.refund_account_name, "")
+        self.assertContains(response, "must not contain asterisks")
+
+    def test_refund_rejects_asterisk_in_bank_name(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        token = make_order_token(order)
+        url = f"{reverse('orders:submit_refund_details', args=[order.pk])}?{urlencode({'token': token})}"
+        response = self.client.post(url, {
+            "refund_bank_name": "Ste*ling",
+            "refund_account_number": "2002815055",
+            "refund_account_name": "John Doe",
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_bank_name, "")
+        self.assertEqual(order.refund_account_number, "")
+        self.assertEqual(order.refund_account_name, "")
+        self.assertContains(response, "Bank Name must not contain asterisks")
+
+    def test_refund_rejects_asterisk_in_account_holder_name(self):
+        order = Order.objects.create(
+            customer_name="Shamskay",
+            customer_phone="08012345678",
+            customer_email="",
+            customer_address="123 Test St",
+            status="cancelled",
+            refund_status="pending",
+            total=Decimal("3500.00"),
+        )
+        token = make_order_token(order)
+        url = f"{reverse('orders:submit_refund_details', args=[order.pk])}?{urlencode({'token': token})}"
+        response = self.client.post(url, {
+            "refund_bank_name": "Sterling",
+            "refund_account_number": "2002815055",
+            "refund_account_name": "Shams*kay",
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_bank_name, "")
+        self.assertEqual(order.refund_account_number, "")
+        self.assertEqual(order.refund_account_name, "")
+        self.assertContains(response, "Account Holder Name must not contain asterisks")
+
+    def test_refund_rejects_account_name_not_matching_order(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        token = make_order_token(order)
+        url = f"{reverse('orders:submit_refund_details', args=[order.pk])}?{urlencode({'token': token})}"
+        response = self.client.post(url, {
+            "refund_bank_name": "Test Bank",
+            "refund_account_number": "1234567890",
+            "refund_account_name": "Jane Smith",
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.refund_bank_name, "")
+        self.assertEqual(order.refund_account_number, "")
+        self.assertEqual(order.refund_account_name, "")
+        self.assertContains(response, "must match")
+
+    def test_refund_whatsapp_validates_refund_details(self):
+        order = self.make_order(status="cancelled", refund_status="pending")
+        token = make_order_token(order)
+        response = self.client.get(
+            f"{reverse('orders:order_status', args=[order.pk])}?{urlencode({'token': token})}"
+        )
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn('data-customer-name="John Doe"', content)
+        self.assertIn("function namesMatch(orderName, accountName)", content)
+        self.assertIn("if (!namesMatch(orderName, values.accountName))", content)
+        self.assertIn("Account holder name must match the name used when placing the order", content)
+        self.assertIn("Bank Name must not contain asterisks", content)
+        self.assertIn("Account Holder Name must not contain asterisks", content)
+        self.assertIn("Account Number must be exactly 10 digits", content)
+        self.assertIn("Account Number must be exactly 10 digits. Please correct it before submitting.", content)
+        self.assertIn('id="refund-error-modal"', content)
+        self.assertIn("refund-error-modal-ok", content)
+        self.assertIn("showRefundError", content)
+        self.assertIn('addEventListener("submit"', content)
+        self.assertIn("novalidate", content)
+        self.assertIn("function cleanRefundText", content)
+        self.assertIn("function hasAsterisk", content)
+        self.assertIn("clearInvalidInputs", content)
+        self.assertIn("pageshow", content)
+        self.assertIn("accountValid", content)
+        self.assertIn('autocomplete="off"', content)
 
     def test_admin_mark_refunded_records_details_and_ignores_second_mark(self):
         order = self.make_order(user=self.owner, status="cancelled", refund_status="pending")
@@ -778,7 +915,7 @@ class OrderAccessTests(TestCase):
         self.assertContains(response, 'id="refund-bank-form"')
         self.assertContains(response, 'form.elements["refund_bank_name"]')
         self.assertContains(response, "Request Refund via WhatsApp")
-        self.assertContains(response, "must contain only digits")
+        self.assertContains(response, "must be exactly 10 digits")
 
     def test_guest_can_cancel_with_token_and_restores_stock(self):
         order = self.make_order(status="pending")

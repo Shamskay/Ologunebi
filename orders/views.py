@@ -675,14 +675,24 @@ def submit_refund_details(request, order_id):
     if not (order.status == "cancelled" and order.refund_status == "pending"):
         messages.error(request, "This order is not eligible for a refund submission.")
         return redirect(order_status_url(order))
-    bank_name = request.POST.get("refund_bank_name", "").strip()
-    account_number = request.POST.get("refund_account_number", "").strip()
-    account_name = request.POST.get("refund_account_name", "").strip()
+    bank_name = " ".join(request.POST.get("refund_bank_name", "").split())
+    account_number = "".join(request.POST.get("refund_account_number", "").split())
+    account_name = " ".join(request.POST.get("refund_account_name", "").split())
+
+    if "*" in bank_name:
+        messages.error(request, "Bank Name must not contain asterisks. Please correct it and try again.")
+        return redirect(order_status_url(order))
+    if "*" in account_name:
+        messages.error(request, "Account Holder Name must not contain asterisks. Please correct it and try again.")
+        return redirect(order_status_url(order))
+    if "*" in account_number:
+        messages.error(request, "Account Number must not contain asterisks. Please enter the full 10-digit number.")
+        return redirect(order_status_url(order))
     if not bank_name or not account_number or not account_name:
         messages.error(request, "All bank details are required.")
         return redirect(order_status_url(order))
-    if not account_number.isdigit():
-        messages.error(request, "Account Number must contain only digits.")
+    if not account_number.isdigit() or len(account_number) != 10:
+        messages.error(request, "Account Number must be a 10-digit number.")
         return redirect(order_status_url(order))
     # Name matching: account holder name must partially match customer name (case-insensitive)
     customer_name = (order.customer_name or "").lower()
